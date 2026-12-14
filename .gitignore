@@ -1,0 +1,11 @@
+﻿.env
+*.local
+web-php/vendor/
+asr-python/.venv/
+asr-python/venv/
+__pycache__/
+*.pyc
+uploads/
+models_cache/
+.vs/
+.DS_Store
