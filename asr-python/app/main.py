@@ -17,10 +17,12 @@ from pydantic import BaseModel
 
 from app.ai_providers import (
     analyze_transcript,
+    analyze_with_config,
     assign_offline_speakers,
     mvsep_denoise_if_configured,
     semantic_rank,
     translate_text,
+    translate_with_config,
     transcribe_gemini_audio,
     transcribe_groq_whisper,
 )
@@ -100,6 +102,10 @@ def _mock_transcribe(filename: str, duration: float) -> dict:
 class AnalyzeRequest(BaseModel):
     text: str
     topics: list[str] = []
+    provider: str = "auto"
+    api_key: str = ""
+    ollama_url: str = ""
+    ollama_model: str = "qwen2.5:1.5b"
 
 
 class SemanticSearchRequest(BaseModel):
@@ -208,7 +214,7 @@ async def transcribe(
 
 @app.post("/analyze")
 def analyze(req: AnalyzeRequest) -> dict:
-    return analyze_transcript(req.text, req.topics)
+    return analyze_with_config(req.text, req.topics, req.provider, req.api_key, req.ollama_url, req.ollama_model)
 
 
 @app.post("/semantic-search")
@@ -221,11 +227,15 @@ class TranslateRequest(BaseModel):
     segments: list[dict[str, Any]] = []
     target_lang: str = "en"
     source_lang: str = "auto"
+    provider: str = "auto"
+    api_key: str = ""
+    ollama_url: str = ""
+    ollama_model: str = "qwen2.5:1.5b"
 
 
 @app.post("/translate")
 def translate(req: TranslateRequest) -> dict:
-    return translate_text(req.text, req.segments, req.target_lang, req.source_lang)
+    return translate_with_config(req.text, req.segments, req.target_lang, req.source_lang, req.provider, req.api_key, req.ollama_url, req.ollama_model)
 
 
 @app.post("/enhance")

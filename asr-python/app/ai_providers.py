@@ -458,3 +458,174 @@ def translate_text(text: str, segments: list[dict], target_lang: str = "en", sou
         "target_lang": target_lang,
         "provider": "offline-fallback",
     }
+
+# ---- 6. Per-Request BYOK (Gemini / Groq / Ollama Local) + Zero-Key Local Fallback ----
+def _groq_chat_json(api_key: str, prompt: str, model: str = "llama-3.3-70b-versatile") -> dict | None:
+    try:
+        res = _http_json(
+            "https://api.groq.com/openai/v1/chat/completions",
+            {
+                "model": model,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.2,
+            },
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=25,
+        )
+        content = res["choices"][0]["message"]["content"]
+        return json.loads(content)
+    except Exception:
+        return None
+
+
+def analyze_with_config(
+    text: str,
+    topics: list[str],
+    provider: str = "auto",
+    api_key: str = "",
+    ollama_url: str = "",
+    ollama_model: str = "qwen2.5:1.5b",
+) -> dict:
+    clean = (text or "").strip()
+    if not clean:
+        return _offline_analyze_vietnamese("", topics)
+    prov = (provider or "auto").strip().lower()
+    key = (api_key or "").strip()
+
+    if prov == "local":
+        return _offline_analyze_vietnamese(clean, topics)
+
+    if prov in ("gemini", "auto") and (key if prov == "gemini" else (key or os.environ.get("GEMINI_API_KEY", "").strip())):
+        use_key = key or os.environ.get("GEMINI_API_KEY", "").strip()
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(use_key)}"
+        prompt = (
+            'Phân tích lời chép tiếng Việt/Anh sau và trả về JSON gồm 3 khóa: '
+            '{"summary": "tóm tắt súc tích 1-2 câu bằng tiếng Việt", "tags": ["3-5 từ khóa ngắn"], '
+            '"suggested_topic": "chọn 1 chủ đề từ ' + str(topics) + '"}. Nội dung: ' + clean
+        )
+        try:
+            res = _http_json(url, {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}, timeout=22)
+            parsed = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+            return {
+                "summary": str(parsed.get("summary", "")).strip() or clean[:180],
+                "tags": [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()][:6],
+                "suggested_topic": str(parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
+                "provider": f"gemini/{model}",
+            }
+        except Exception:
+            if prov == "gemini":
+                pass
+
+    if prov in ("groq", "auto") and (key if prov == "groq" else os.environ.get("GROQ_API_KEY", "").strip()):
+        use_key = key or os.environ.get("GROQ_API_KEY", "").strip()
+        prompt = (
+            'Summarize the transcript in 1-2 concise Vietnamese sentences and extract 3-5 short tags. '
+            'Return JSON: {"summary": "...", "tags": ["..."], "suggested_topic": "..."}. Transcript: ' + clean
+        )
+        parsed = _groq_chat_json(use_key, prompt)
+        if parsed:
+            return {
+                "summary": str(parsed.get("summary", "")).strip() or clean[:180],
+                "tags": [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()][:6],
+                "suggested_topic": str(parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
+                "provider": "groq/llama-3.3-70b",
+            }
+
+    use_ollama = (ollama_url or os.environ.get("OLLAMA_URL", "")).strip()
+    if prov in ("ollama", "auto") and use_ollama:
+        m_name = (ollama_model or os.environ.get("OLLAMA_MODEL", "qwen2.5:1.5b")).strip()
+        try:
+            res = _http_json(
+                f"{use_ollama.rstrip('/')}/api/generate",
+                {
+                    "model": m_name,
+                    "format": "json",
+                    "stream": False,
+                    "prompt": f"Tóm tắt tiếng Việt 1-2 câu và trích 4 tags dưới dạng JSON {{summary, tags, suggested_topic}}: {clean}",
+                },
+                timeout=30,
+            )
+            parsed = json.loads(res.get("response", "{}"))
+            return {
+                "summary": str(parsed.get("summary", "")).strip() or clean[:180],
+                "tags": [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()][:6],
+                "suggested_topic": str(parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
+                "provider": f"ollama/{m_name}",
+            }
+        except Exception:
+            pass
+
+    return _offline_analyze_vietnamese(clean, topics)
+
+
+def translate_with_config(
+    text: str,
+    segments: list[dict],
+    target_lang: str = "en",
+    source_lang: str = "auto",
+    provider: str = "auto",
+    api_key: str = "",
+    ollama_url: str = "",
+    ollama_model: str = "qwen2.5:1.5b",
+) -> dict:
+    prov = (provider or "auto").strip().lower()
+    key = (api_key or "").strip()
+    lang_label = "English" if target_lang == "en" else "Vietnamese"
+
+    if prov == "gemini" and key:
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
+        seg_texts = [str(s.get("text", "")) for s in segments]
+        prompt = (
+            f"Translate into {lang_label} accurately. "
+            'Return JSON: {"translated_text": "...", "translated_segments": ["..."]}. '
+            f"Text: {text} | Segments: {json.dumps(seg_texts, ensure_ascii=False)}"
+        )
+        try:
+            res = _http_json(url, {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}, timeout=25)
+            parsed = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+            t_segs = parsed.get("translated_segments") or []
+            out_segs = [dict(s, translated_text=str(t_segs[i]) if i < len(t_segs) else str(s.get("text", ""))) for i, s in enumerate(segments)]
+            return {"translated_text": str(parsed.get("translated_text", "")).strip(), "translated_segments": out_segs, "target_lang": target_lang, "provider": f"gemini/{model}"}
+        except Exception:
+            pass
+
+    if prov == "groq" and key:
+        seg_texts = [str(s.get("text", "")) for s in segments]
+        prompt = (
+            f"Translate into {lang_label}. "
+            'Return JSON: {"translated_text": "...", "translated_segments": ["..."]}. '
+            f"Text: {text} | Segments: {json.dumps(seg_texts, ensure_ascii=False)}"
+        )
+        parsed = _groq_chat_json(key, prompt)
+        if parsed:
+            t_segs = parsed.get("translated_segments") or []
+            out_segs = [dict(s, translated_text=str(t_segs[i]) if i < len(t_segs) else str(s.get("text", ""))) for i, s in enumerate(segments)]
+            return {"translated_text": str(parsed.get("translated_text", "")).strip(), "translated_segments": out_segs, "target_lang": target_lang, "provider": "groq/llama-3.3-70b"}
+
+    use_ollama = (ollama_url or os.environ.get("OLLAMA_URL", "")).strip()
+    if prov == "ollama" and use_ollama:
+        m_name = (ollama_model or "qwen2.5:1.5b").strip()
+        seg_texts = [str(s.get("text", "")) for s in segments]
+        try:
+            res = _http_json(
+                f"{use_ollama.rstrip('/')}/api/generate",
+                {
+                    "model": m_name,
+                    "format": "json",
+                    "stream": False,
+                    "prompt": f"Translate into {lang_label} as JSON {{translated_text, translated_segments}}: Text={text} Segments={json.dumps(seg_texts, ensure_ascii=False)}",
+                },
+                timeout=35,
+            )
+            parsed = json.loads(res.get("response", "{}"))
+            t_segs = parsed.get("translated_segments") or []
+            out_segs = [dict(s, translated_text=str(t_segs[i]) if i < len(t_segs) else str(s.get("text", ""))) for i, s in enumerate(segments)]
+            return {"translated_text": str(parsed.get("translated_text", "")).strip(), "translated_segments": out_segs, "target_lang": target_lang, "provider": f"ollama/{m_name}"}
+        except Exception:
+            pass
+
+    return translate_text(text, segments, target_lang, source_lang)
+
