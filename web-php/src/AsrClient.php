@@ -54,10 +54,45 @@ final class AsrClient
         return ['ok' => false, 'error' => 'Lỗi tăng cường giọng nói (HTTP ' . $code . ').'];
     }
 
-    public static function importYoutube(string $ytUrl, int $maxDuration = 120): array
+    public static function importYoutubeToFile(string $ytUrl, string $destPath, int $maxDuration = 120): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/import-youtube';
-        return self::postJson($url, ['url' => $ytUrl, 'max_duration' => $maxDuration], 95);
+        $payload = json_encode(['url' => $ytUrl, 'max_duration' => $maxDuration], JSON_UNESCAPED_UNICODE);
+        $fp = fopen($destPath, 'wb');
+        if (!$fp) {
+            return ['ok' => false, 'error' => 'Không thể tạo tệp lưu âm thanh YouTube.'];
+        }
+        $headers = [];
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $payload,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_FILE => $fp,
+            CURLOPT_TIMEOUT => 95,
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headers): int {
+                $parts = explode(':', $line, 2);
+                if (count($parts) === 2) {
+                    $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+                }
+                return strlen($line);
+            },
+        ]);
+        curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        fclose($fp);
+        if ($code < 200 || $code >= 300 || !is_file($destPath) || filesize($destPath) < 44) {
+            @unlink($destPath);
+            return ['ok' => false, 'error' => 'Không thể tải âm thanh từ YouTube (HTTP ' . $code . ').'];
+        }
+        return [
+            'ok' => true,
+            'title' => rawurldecode($headers['x-media-title'] ?? 'YouTube Video'),
+            'duration_sec' => (float)($headers['x-media-duration'] ?? 10.0),
+            'filename' => $headers['x-media-filename'] ?? 'youtube_clip.wav',
+            'youtube_id' => $headers['x-youtube-id'] ?? '',
+        ];
     }
 
     public static function translate(string $text, array $segments, string $targetLang = 'en', array $aiCfg = []): array
@@ -71,6 +106,19 @@ final class AsrClient
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/semantic-search';
         return self::postJson($url, ['query' => $query, 'documents' => $documents], 10);
+    }
+
+    public static function chatSearch(string $query, array $items, array $aiCfg = []): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/chat-search';
+        $payload = array_merge(['query' => $query, 'items' => array_values($items)], $aiCfg);
+        return self::postJson($url, $payload, 20);
+    }
+
+    public static function classifyBatch(array $items): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/classify-batch';
+        return self::postJson($url, ['items' => array_values($items)], 20);
     }
 
     private static function postJson(string $url, array $payload, int $timeout): array

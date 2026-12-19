@@ -354,6 +354,7 @@ final class RecordingRepository
         $filePath = realpath((string)$row['audio_path']);
         if ($audioDir !== false && $filePath !== false && str_starts_with($filePath, $audioDir) && is_file($filePath)) {
             @unlink($filePath);
+            @unlink($filePath . '.enhanced.wav');
         }
         return true;
     }
@@ -394,6 +395,12 @@ final class RecordingRepository
             'transcript_edited_at' => $row['transcript_edited_at'] !== null ? (string)$row['transcript_edited_at'] : null,
             'snippet_html' => SearchService::buildSnippetHtml($effective, $query),
             'audio_url' => $base . '/audio.php?id=' . (int)$row['id'],
+            'media_type' => (str_starts_with((string)($row['mime_type'] ?? ''), 'video/')
+                ? 'video'
+                : (preg_match('/(?:youtube\.com|youtu\.be)/i', (string)($row['source_info'] ?? ''))
+                    ? 'youtube'
+                    : (str_starts_with((string)($row['source_info'] ?? ''), 'Live PiP') ? 'live' : 'audio'))),
+            'youtube_id' => (preg_match('/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{11})/', (string)($row['source_info'] ?? ''), $ym) ? $ym[1] : ''),
             'detail_url' => $base . '/audio/' . (int)$row['id'],
             'created_at' => (string)$row['created_at'],
             'updated_at' => (string)$row['updated_at'],
