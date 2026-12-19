@@ -1,0 +1,10 @@
+FROM python:3.11-slim
+WORKDIR /app
+COPY asr-python/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+# Uncomment below to bake faster-whisper (CTranslate2 CPU int8) into the image:
+# COPY asr-python/requirements-whisper.txt ./
+# RUN pip install --no-cache-dir -r requirements-whisper.txt
+COPY asr-python/app ./app
+EXPOSE 8001
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

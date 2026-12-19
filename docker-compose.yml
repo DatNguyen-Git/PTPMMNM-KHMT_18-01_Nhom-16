@@ -1,0 +1,54 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: voice_archive
+      POSTGRES_USER: voice_user
+      POSTGRES_PASSWORD: voice_pass
+    volumes:
+      - ./database/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voice_user -d voice_archive"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  asr:
+    build:
+      context: .
+      dockerfile: Dockerfile.asr
+    environment:
+      ASR_ENGINE: ${ASR_ENGINE:-auto}
+      ASR_MODEL: ${ASR_MODEL:-tiny}
+    ports:
+      - "8001:8001"
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+    environment:
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: voice_archive
+      DB_USERNAME: voice_user
+      DB_PASSWORD: voice_pass
+      ASR_SERVICE_URL: http://asr:8001
+      APP_BASE_URL: http://127.0.0.1:8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      asr:
+        condition: service_started
+
+  embed:
+    image: nginx:alpine
+    volumes:
+      - ./embed-demo:/usr/share/nginx/html:ro
+    ports:
+      - "8002:80"
