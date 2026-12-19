@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS recordings (
     segments_json TEXT NOT NULL DEFAULT '[]',
     asr_model TEXT NOT NULL DEFAULT '',
     asr_latency_ms INTEGER NOT NULL DEFAULT 0,
+    ai_summary TEXT NOT NULL DEFAULT '',
+    ai_tags TEXT NOT NULL DEFAULT '',
+    ai_provider TEXT NOT NULL DEFAULT '',
+    denoise_applied INTEGER NOT NULL DEFAULT 0,
     transcript_edited_at TEXT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))

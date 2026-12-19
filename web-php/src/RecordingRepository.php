@@ -3,12 +3,49 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/SearchService.php';
+require_once __DIR__ . '/AsrClient.php';
 require_once __DIR__ . '/Config.php';
 
 final class RecordingRepository
 {
+    private static bool $schemaChecked = false;
+
+    public static function ensureAiColumns(): void
+    {
+        if (self::$schemaChecked) {
+            return;
+        }
+        self::$schemaChecked = true;
+        $pdo = Database::pdo();
+        try {
+            if (Database::driver() === 'pgsql') {
+                $pdo->exec("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS ai_summary TEXT NOT NULL DEFAULT ''");
+                $pdo->exec("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS ai_tags TEXT NOT NULL DEFAULT ''");
+                $pdo->exec("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS ai_provider VARCHAR(80) NOT NULL DEFAULT ''");
+                $pdo->exec("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS denoise_applied BOOLEAN NOT NULL DEFAULT FALSE");
+            } else {
+                $cols = array_column($pdo->query('PRAGMA table_info(recordings)')->fetchAll(), 'name');
+                if (!in_array('ai_summary', $cols, true)) {
+                    $pdo->exec("ALTER TABLE recordings ADD COLUMN ai_summary TEXT NOT NULL DEFAULT ''");
+                }
+                if (!in_array('ai_tags', $cols, true)) {
+                    $pdo->exec("ALTER TABLE recordings ADD COLUMN ai_tags TEXT NOT NULL DEFAULT ''");
+                }
+                if (!in_array('ai_provider', $cols, true)) {
+                    $pdo->exec("ALTER TABLE recordings ADD COLUMN ai_provider TEXT NOT NULL DEFAULT ''");
+                }
+                if (!in_array('denoise_applied', $cols, true)) {
+                    $pdo->exec("ALTER TABLE recordings ADD COLUMN denoise_applied INTEGER NOT NULL DEFAULT 0");
+                }
+            }
+        } catch (Throwable $e) {
+            // Non-fatal if columns already exist
+        }
+    }
+
     public static function create(array $data): int
     {
+        self::ensureAiColumns();
         $pdo = Database::pdo();
         $sql = 'INSERT INTO recordings
             (topic_id, title, recorded_at, source_info, consent_confirmed, audio_filename, audio_path, mime_type, duration_sec, status)
@@ -41,8 +78,16 @@ final class RecordingRepository
         $stmt->execute([':msg' => $message, ':id' => $id]);
     }
 
-    public static function updateAsrSuccess(int $id, string $text, array $segments, string $model, int $latencyMs, ?float $durationSec = null): void
-    {
+    public static function updateAsrSuccess(
+        int $id,
+        string $text,
+        array $segments,
+        string $model,
+        int $latencyMs,
+        ?float $durationSec = null,
+        bool $denoiseApplied = false
+    ): void {
+        self::ensureAiColumns();
         $pdo = Database::pdo();
         $sql = "UPDATE recordings
             SET status = 'done',
@@ -52,7 +97,8 @@ final class RecordingRepository
                 segments_json = :segments_json,
                 asr_model = :asr_model,
                 asr_latency_ms = :asr_latency_ms,
-                duration_sec = CASE WHEN :dur > 0 THEN :dur2 ELSE duration_sec END,
+                denoise_applied = :denoise_applied,
+                duration_sec = CASE WHEN CAST(:dur AS NUMERIC) > 0 THEN CAST(:dur2 AS NUMERIC) ELSE duration_sec END,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = :id";
         $stmt = $pdo->prepare($sql);
@@ -63,14 +109,32 @@ final class RecordingRepository
             ':segments_json' => json_encode($segments, JSON_UNESCAPED_UNICODE),
             ':asr_model' => $model,
             ':asr_latency_ms' => $latencyMs,
+            ':denoise_applied' => Database::driver() === 'pgsql' ? ($denoiseApplied ? 'true' : 'false') : ($denoiseApplied ? 1 : 0),
             ':dur' => $dur,
             ':dur2' => $dur,
             ':id' => $id,
         ]);
     }
 
+    public static function updateAiInsights(int $id, string $summary, array $tags, string $provider): ?array
+    {
+        self::ensureAiColumns();
+        $tagStr = implode(', ', array_filter(array_map('trim', $tags)));
+        $stmt = Database::pdo()->prepare(
+            'UPDATE recordings SET ai_summary = :summary, ai_tags = :tags, ai_provider = :provider, updated_at = CURRENT_TIMESTAMP WHERE id = :id'
+        );
+        $stmt->execute([
+            ':summary' => trim($summary),
+            ':tags' => $tagStr,
+            ':provider' => trim($provider),
+            ':id' => $id,
+        ]);
+        return self::find($id);
+    }
+
     public static function updateTranscript(int $id, string $editedTranscript, array $meta = []): ?array
     {
+        self::ensureAiColumns();
         $fields = [
             'edited_transcript = :edited_transcript',
             'transcript_edited_at = CURRENT_TIMESTAMP',
@@ -98,6 +162,10 @@ final class RecordingRepository
             $fields[] = 'source_info = :source_info';
             $params[':source_info'] = trim((string)$meta['source_info']);
         }
+        if (array_key_exists('ai_tags', $meta)) {
+            $fields[] = 'ai_tags = :ai_tags';
+            $params[':ai_tags'] = trim((string)$meta['ai_tags']);
+        }
         $sql = 'UPDATE recordings SET ' . implode(', ', $fields) . ' WHERE id = :id';
         $stmt = Database::pdo()->prepare($sql);
         $stmt->execute($params);
@@ -106,6 +174,7 @@ final class RecordingRepository
 
     public static function find(int $id): ?array
     {
+        self::ensureAiColumns();
         $sql = 'SELECT r.*, t.name AS topic_name
                 FROM recordings r
                 JOIN topics t ON t.id = r.topic_id
@@ -116,8 +185,15 @@ final class RecordingRepository
         return $row ? self::hydrate($row, '') : null;
     }
 
-    public static function search(string $query = '', ?int $topicId = null): array
-    {
+    public static function search(
+        string $query = '',
+        ?int $topicId = null,
+        string $sort = 'newest',
+        string $statusFilter = '',
+        string $tagFilter = '',
+        string $mode = 'keyword'
+    ): array {
+        self::ensureAiColumns();
         $pdo = Database::pdo();
         $where = [];
         $params = [];
@@ -125,34 +201,80 @@ final class RecordingRepository
             $where[] = 'r.topic_id = :topic_id';
             $params[':topic_id'] = $topicId;
         }
-        $q = trim($query);
-        if ($q !== '' && Database::driver() === 'pgsql') {
-            $where[] = "(r.transcript_tsv @@ websearch_to_tsquery('simple', :q1) OR r.transcript_tsv @@ websearch_to_tsquery('simple', immutable_unaccent(:q2)) OR r.edited_transcript ILIKE :like1 OR r.title ILIKE :like2)";
-            $params[':q1'] = $q;
-            $params[':q2'] = $q;
-            $params[':like1'] = '%' . $q . '%';
-            $params[':like2'] = '%' . $q . '%';
+        if (in_array($statusFilter, ['pending', 'processing', 'done', 'error'], true)) {
+            $where[] = 'r.status = :status';
+            $params[':status'] = $statusFilter;
         }
+        $tagClean = trim($tagFilter);
+        if ($tagClean !== '') {
+            $where[] = 'LOWER(r.ai_tags) LIKE :tag_like';
+            $params[':tag_like'] = '%' . mb_strtolower($tagClean, 'UTF-8') . '%';
+        }
+
+        $orderSql = match ($sort) {
+            'oldest' => 'r.id ASC',
+            'duration_desc' => 'r.duration_sec DESC, r.id DESC',
+            'duration_asc' => 'r.duration_sec ASC, r.id DESC',
+            'title_asc' => 'r.title ASC, r.id DESC',
+            default => 'r.id DESC',
+        };
+
         $sql = 'SELECT r.*, t.name AS topic_name
                 FROM recordings r
                 JOIN topics t ON t.id = r.topic_id';
         if ($where) {
             $sql .= ' WHERE ' . implode(' AND ', $where);
         }
-        $sql .= ' ORDER BY r.id DESC';
+        $sql .= ' ORDER BY ' . $orderSql;
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
 
+        $q = trim($query);
         $results = [];
+        $matchedIds = [];
         foreach ($rows as $row) {
             $effectiveText = trim((string)($row['edited_transcript'] ?: $row['raw_transcript']));
-            $searchable = trim((string)$row['title'] . ' ' . $effectiveText);
+            $searchable = trim((string)$row['title'] . ' ' . (string)($row['ai_tags'] ?? '') . ' ' . $effectiveText);
             if ($q !== '' && !SearchService::matchesQuery($searchable, $q)) {
                 continue;
             }
-            $results[] = self::hydrate($row, $q);
+            $item = self::hydrate($row, $q);
+            $item['relevance_score'] = 1.0;
+            $results[] = $item;
+            $matchedIds[(int)$row['id']] = true;
         }
+
+        // Hybrid AI semantic search augmentation when mode=hybrid and query is non-empty
+        if ($q !== '' && $mode === 'hybrid' && count($rows) > 0) {
+            $docs = [];
+            $rowById = [];
+            foreach ($rows as $row) {
+                $rid = (int)$row['id'];
+                $rowById[$rid] = $row;
+                $docs[] = [
+                    'id' => $rid,
+                    'title' => (string)$row['title'],
+                    'tags' => (string)($row['ai_tags'] ?? ''),
+                    'summary' => (string)($row['ai_summary'] ?? ''),
+                    'text' => trim((string)($row['edited_transcript'] ?: $row['raw_transcript'])),
+                ];
+            }
+            $sem = AsrClient::semanticRank($q, $docs);
+            if ($sem['ok'] && isset($sem['data']['matches']) && is_array($sem['data']['matches'])) {
+                foreach ($sem['data']['matches'] as $m) {
+                    $mid = (int)($m['id'] ?? 0);
+                    $sc = (float)($m['score'] ?? 0);
+                    if ($mid > 0 && !isset($matchedIds[$mid]) && isset($rowById[$mid])) {
+                        $item = self::hydrate($rowById[$mid], $q);
+                        $item['relevance_score'] = $sc;
+                        $results[] = $item;
+                        $matchedIds[$mid] = true;
+                    }
+                }
+            }
+        }
+
         return $results;
     }
 
@@ -176,7 +298,6 @@ final class RecordingRepository
             throw $e;
         }
 
-        // Synchronously unlink physical audio file inside storage/audio/
         $audioDir = realpath(Config::storageAudioDir());
         $filePath = realpath((string)$row['audio_path']);
         if ($audioDir !== false && $filePath !== false && str_starts_with($filePath, $audioDir) && is_file($filePath)) {
@@ -193,6 +314,8 @@ final class RecordingRepository
         if (!is_array($segments)) {
             $segments = [];
         }
+        $tagsRaw = trim((string)($row['ai_tags'] ?? ''));
+        $tagsList = $tagsRaw !== '' ? array_values(array_filter(array_map('trim', explode(',', $tagsRaw)))) : [];
         return [
             'id' => (int)$row['id'],
             'topic_id' => (int)$row['topic_id'],
@@ -212,6 +335,10 @@ final class RecordingRepository
             'segments' => $segments,
             'asr_model' => (string)($row['asr_model'] ?? ''),
             'asr_latency_ms' => (int)($row['asr_latency_ms'] ?? 0),
+            'ai_summary' => (string)($row['ai_summary'] ?? ''),
+            'ai_tags' => $tagsList,
+            'ai_provider' => (string)($row['ai_provider'] ?? ''),
+            'denoise_applied' => (bool)($row['denoise_applied'] ?? false),
             'transcript_edited_at' => $row['transcript_edited_at'] !== null ? (string)$row['transcript_edited_at'] : null,
             'snippet_html' => SearchService::buildSnippetHtml($effective, $query),
             'audio_url' => $base . '/audio.php?id=' . (int)$row['id'],

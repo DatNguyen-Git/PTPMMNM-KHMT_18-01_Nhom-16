@@ -59,6 +59,26 @@ function formatSrtTime(float $sec): string
     return sprintf('%02d:%02d:%02d,%03d', $h, $m, $s, $ms);
 }
 
+function runAiAnalyzeForRecording(int $recId, string $text): ?array
+{
+    if (trim($text) === '') {
+        return null;
+    }
+    $topics = array_column(TopicRepository::all(), 'name');
+    $ai = AsrClient::analyze($text, $topics);
+    if ($ai['ok'] && isset($ai['data'])) {
+        $d = $ai['data'];
+        RecordingRepository::updateAiInsights(
+            $recId,
+            (string)($d['summary'] ?? ''),
+            is_array($d['tags'] ?? null) ? $d['tags'] : [],
+            (string)($d['provider'] ?? 'offline-vi')
+        );
+        return $d;
+    }
+    return null;
+}
+
 $action = (string)($_GET['action'] ?? '');
 
 try {
@@ -67,6 +87,7 @@ try {
             $driver = Database::driver();
             jsonOut([
                 'ok' => true,
+                'version' => '1.1.0',
                 'db' => $driver,
                 'asr_url' => Config::get('ASR_SERVICE_URL'),
                 'max_audio_duration_sec' => Config::getInt('MAX_AUDIO_DURATION_SEC', 120),
@@ -85,8 +106,12 @@ try {
         case 'search':
             $q = (string)($_GET['q'] ?? '');
             $topicId = isset($_GET['topic_id']) && $_GET['topic_id'] !== '' ? (int)$_GET['topic_id'] : null;
-            $items = RecordingRepository::search($q, $topicId);
-            jsonOut(['ok' => true, 'query' => $q, 'count' => count($items), 'data' => $items]);
+            $sort = (string)($_GET['sort'] ?? 'newest');
+            $status = (string)($_GET['status'] ?? '');
+            $tag = (string)($_GET['tag'] ?? '');
+            $mode = (string)($_GET['mode'] ?? 'keyword');
+            $items = RecordingRepository::search($q, $topicId, $sort, $status, $tag, $mode);
+            jsonOut(['ok' => true, 'query' => $q, 'mode' => $mode, 'sort' => $sort, 'count' => count($items), 'data' => $items]);
 
         case 'recording':
             $id = (int)($_GET['id'] ?? 0);
@@ -110,6 +135,7 @@ try {
             $recordedAt = trim((string)($_POST['recorded_at'] ?? date('Y-m-d')));
             $sourceInfo = trim((string)($_POST['source_info'] ?? 'Tự thu'));
             $simulateError = isset($_POST['simulate_error']) ? trim((string)$_POST['simulate_error']) : null;
+            $denoise = in_array(strtolower((string)($_POST['denoise'] ?? '')), ['1', 'true', 'on', 'yes'], true);
 
             if ($title === '') {
                 jsonOut(['ok' => false, 'error' => 'Vui lòng nhập tên bản ghi.'], 422);
@@ -148,7 +174,7 @@ try {
             ]);
 
             RecordingRepository::markProcessing($recId);
-            $asr = AsrClient::transcribe($destPath, $origName, $recId, $simulateError);
+            $asr = AsrClient::transcribe($destPath, $origName, $recId, $simulateError, $denoise);
             if ($asr['ok']) {
                 RecordingRepository::updateAsrSuccess(
                     $recId,
@@ -156,14 +182,14 @@ try {
                     (array)$asr['segments'],
                     (string)$asr['model'],
                     (int)$asr['latency_ms'],
-                    (float)$asr['duration_sec']
+                    (float)$asr['duration_sec'],
+                    (bool)($asr['denoise_applied'] ?? false)
                 );
+                runAiAnalyzeForRecording($recId, (string)$asr['text']);
             } else {
-                // Keep saved file and existing record so user can retry without duplicates
                 RecordingRepository::markError($recId, (string)$asr['error']);
             }
-            $saved = RecordingRepository::find($recId);
-            jsonOut(['ok' => true, 'data' => $saved], 201);
+            jsonOut(['ok' => true, 'data' => RecordingRepository::find($recId)], 201);
 
         case 'retry':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -180,7 +206,6 @@ try {
             $in = getInputData();
             $simulateError = isset($in['simulate_error']) ? trim((string)$in['simulate_error']) : null;
 
-            // Idempotent retry: update the SAME recording.id in-place (never insert a duplicate)
             RecordingRepository::markProcessing($id);
             $asr = AsrClient::transcribe((string)$row['audio_path'], (string)$row['audio_filename'], $id, $simulateError);
             if ($asr['ok']) {
@@ -190,12 +215,30 @@ try {
                     (array)$asr['segments'],
                     (string)$asr['model'],
                     (int)$asr['latency_ms'],
-                    (float)$asr['duration_sec']
+                    (float)$asr['duration_sec'],
+                    (bool)($asr['denoise_applied'] ?? false)
                 );
+                runAiAnalyzeForRecording($id, (string)$asr['text']);
             } else {
                 RecordingRepository::markError($id, (string)$asr['error']);
             }
             jsonOut(['ok' => true, 'data' => RecordingRepository::find($id)]);
+
+        case 'analyze':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $rec = RecordingRepository::find($id);
+            if (!$rec) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            $ai = runAiAnalyzeForRecording($id, (string)$rec['effective_transcript']);
+            if ($ai === null) {
+                jsonOut(['ok' => false, 'error' => 'Chưa có lời chép hoặc dịch vụ AI không phản hồi.'], 422);
+            }
+            jsonOut(['ok' => true, 'suggested_topic' => $ai['suggested_topic'] ?? '', 'data' => RecordingRepository::find($id)]);
 
         case 'update_transcript':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
