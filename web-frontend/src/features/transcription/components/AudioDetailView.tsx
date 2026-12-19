@@ -17,7 +17,11 @@ import {
   StickyNote,
   Trash2,
   Users,
+  KeyRound,
+  Volume2,
+  VolumeX,
   Wand2,
+  X,
 } from "lucide-react";
 import { Header } from "@/components/Header";
 
@@ -92,6 +96,28 @@ export function AudioDetailView() {
   const [curTime, setCurTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState(1);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+
+  // Inline segment edit state
+  const [editingSegIdx, setEditingSegIdx] = useState<number | null>(null);
+  const [editingSegText, setEditingSegText] = useState("");
+
+  // AI Engine & BYOK API Key config (stored only in browser localStorage)
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
+      return {
+        provider: saved.provider || "local",
+        api_key: saved.api_key || "",
+        ollama_url: saved.ollama_url || "http://127.0.0.1:11434",
+        ollama_model: saved.ollama_model || "qwen2.5:1.5b",
+      };
+    } catch {
+      return { provider: "local", api_key: "", ollama_url: "http://127.0.0.1:11434", ollama_model: "qwen2.5:1.5b" };
+    }
+  });
   const [peaks, setPeaks] = useState<number[]>([]);
   const [activeIdx, setActiveIdx] = useState<number>(-1);
 
@@ -246,7 +272,7 @@ export function AudioDetailView() {
       const res = await fetch(`/api.php?action=translate&id=${rec.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
-        body: JSON.stringify({ target_lang: target }),
+        body: JSON.stringify({ target_lang: target, ...aiCfg }),
       });
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || "Dịch thất bại");
@@ -262,6 +288,28 @@ export function AudioDetailView() {
       showToast(e?.message || "Lỗi dịch AI");
     } finally {
       setTranslating(false);
+    }
+  };
+
+  const saveAiCfg = (next: typeof aiCfg) => {
+    setAiCfg(next);
+    localStorage.setItem("s2t_ai_cfg", JSON.stringify(next));
+    setAiModalOpen(false);
+    showToast(`Đã chọn AI: ${next.provider === "local" ? "Model Local / Miễn phí sẵn có" : next.provider.toUpperCase()}`);
+  };
+
+  const handleSaveInlineSegment = async (idx: number) => {
+    if (!rec || !editingSegText.trim()) return;
+    const res = await fetch(`/api.php?action=update_segment&id=${rec.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+      body: JSON.stringify({ index: idx, text: editingSegText.trim() }),
+    });
+    const json = await res.json();
+    if (json.ok) {
+      setEditingSegIdx(null);
+      showToast("Đã sửa câu lời chép & cập nhật chỉ mục tìm kiếm tức thì!");
+      loadAll();
     }
   };
 
@@ -283,7 +331,7 @@ export function AudioDetailView() {
   const handleAnalyze = async () => {
     if (!rec) return;
     showToast("Đang chạy AI tóm tắt & gắn Smart Tags...");
-    const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, { method: "POST", headers: { "X-User-Role": "editor" } });
+    const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-User-Role": "editor" }, body: JSON.stringify(aiCfg) });
     if ((await res.json()).ok) {
       showToast("Đã cập nhật Tóm tắt AI!");
       loadAll();
@@ -515,17 +563,78 @@ export function AudioDetailView() {
             <div className="font-mono text-sm font-semibold min-w-[105px]">
               {fmtTime(curTime)} <span className="text-muted-foreground">/ {fmtTime(duration)}</span>
             </div>
-            <select
-              value={speed}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setSpeed(v);
-                if (audioRef.current) audioRef.current.playbackRate = v;
-              }}
-              className="px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-background font-mono text-xs"
-            >
-              {[0.75, 1, 1.25, 1.5, 2].map((v) => <option key={v} value={v}>{v}x</option>)}
-            </select>
+            <div className="inline-flex items-center rounded-xl border border-cyan-500/30 bg-background overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  const v = Math.max(0.5, Number((speed - 0.25).toFixed(2)));
+                  setSpeed(v);
+                  if (audioRef.current) audioRef.current.playbackRate = v;
+                }}
+                className="px-2 py-1.5 text-xs font-bold hover:bg-accent cursor-pointer"
+                title="Giảm tốc độ"
+              >
+                −
+              </button>
+              <select
+                value={speed}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setSpeed(v);
+                  if (audioRef.current) audioRef.current.playbackRate = v;
+                }}
+                aria-label="Tốc độ phát"
+                className="px-1.5 py-1.5 bg-transparent font-mono text-xs font-bold focus:outline-none"
+              >
+                {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((v) => <option key={v} value={v}>{v}x</option>)}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const v = Math.min(2.5, Number((speed + 0.25).toFixed(2)));
+                  setSpeed(v);
+                  if (audioRef.current) audioRef.current.playbackRate = v;
+                }}
+                className="px-2 py-1.5 text-xs font-bold hover:bg-accent cursor-pointer"
+                title="Tăng tốc độ"
+              >
+                +
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-cyan-500/30 bg-background">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !muted;
+                  setMuted(next);
+                  if (audioRef.current) audioRef.current.muted = next;
+                }}
+                className="cursor-pointer"
+                title={muted ? "Bật âm thanh" : "Tắt tiếng"}
+              >
+                {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setVolume(v);
+                  setMuted(v === 0);
+                  if (audioRef.current) {
+                    audioRef.current.volume = v;
+                    audioRef.current.muted = v === 0;
+                  }
+                }}
+                aria-label="Âm lượng"
+                className="w-20 accent-cyan-400 cursor-pointer"
+              />
+              <span className="font-mono text-[11px] text-muted-foreground w-8 text-right">{Math.round((muted ? 0 : volume) * 100)}%</span>
+            </div>
 
             <button
               type="button"
@@ -616,6 +725,14 @@ export function AudioDetailView() {
                   >
                     <Languages className="h-3.5 w-3.5" /> Dịch → VI
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 cursor-pointer"
+                    title="Chọn Model AI Local nhẹ hoặc nhập API Key miễn phí (Gemini / Groq / Ollama)"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" /> {aiCfg.provider === "local" ? "AI: Local" : `AI: ${aiCfg.provider.toUpperCase()}`}
+                  </button>
                 </div>
               </div>
 
@@ -668,10 +785,39 @@ export function AudioDetailView() {
                               {fmtTime(seg.start)} – {fmtTime(seg.end)} {isActive ? "🔊 Đang nói" : ""}
                             </span>
                           </div>
-                          <p
-                            className="text-sm leading-relaxed"
-                            dangerouslySetInnerHTML={{ __html: highlightText(seg.text, wordQuery) }}
-                          />
+                          {editingSegIdx === idx ? (
+                            <div className="space-y-2 mt-1" onClick={(ev) => ev.stopPropagation()}>
+                              <textarea
+                                rows={2}
+                                value={editingSegText}
+                                onChange={(e) => setEditingSegText(e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-cyan-400 bg-background text-sm"
+                              />
+                              <div className="flex gap-1.5 justify-end">
+                                <button type="button" onClick={() => setEditingSegIdx(null)} className="px-2.5 py-1 rounded-lg text-xs border border-border cursor-pointer">Hủy</button>
+                                <button type="button" onClick={() => handleSaveInlineSegment(idx)} className="s2t-btn-primary px-3 py-1 rounded-lg text-xs font-bold cursor-pointer">Lưu câu này</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-2">
+                              <p
+                                className="text-sm leading-relaxed flex-1"
+                                dangerouslySetInnerHTML={{ __html: highlightText(seg.text, wordQuery) }}
+                              />
+                              <button
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  setEditingSegIdx(idx);
+                                  setEditingSegText(seg.text);
+                                }}
+                                title="Sửa trực tiếp câu này nếu nhận dạng sai"
+                                className="shrink-0 p-1.5 rounded-lg border border-cyan-500/25 hover:bg-accent cursor-pointer"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
                           {translatedSegs[idx] && (
                             <p className="mt-2 pt-2 border-t border-border/50 text-xs text-cyan-300/90 italic">
                               🌐 {translatedSegs[idx]}
@@ -805,6 +951,86 @@ export function AudioDetailView() {
           </aside>
         </div>
       </main>
+      {aiModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setAiModalOpen(false)}>
+          <div className="w-full max-w-lg rounded-2xl bg-card border border-cyan-500/40 p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold flex items-center gap-2"><KeyRound className="h-4 w-4" /> Chọn Model AI Tóm tắt &amp; Dịch (Local nhẹ / API Key)</h2>
+              <button type="button" onClick={() => setAiModalOpen(false)} className="p-1 rounded-lg hover:bg-accent cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Chọn <strong>Dùng sẵn Local/Miễn phí</strong> để chạy trên mọi thiết bị kể cả điện thoại (0 MB RAM), hoặc nhập API Key miễn phí của bạn (chỉ lưu trong trình duyệt).
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: "local", label: "🤖 Dùng sẵn Local / Mobile (0 key)" },
+                { id: "gemini", label: "✨ Google Gemini Free API" },
+                { id: "groq", label: "⚡ Groq Free (Llama 3.3 70B)" },
+                { id: "ollama", label: "💻 Ollama Local (Qwen2.5 / Gemma3)" },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAiCfg({ ...aiCfg, provider: opt.id })}
+                  className={`p-2.5 rounded-xl text-xs font-bold text-left cursor-pointer ${aiCfg.provider === opt.id ? "s2t-pill-active" : "s2t-pill"}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {(aiCfg.provider === "gemini" || aiCfg.provider === "groq") && (
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1">
+                  Nhập {aiCfg.provider === "gemini" ? "Google Gemini API Key" : "Groq API Key"} (miễn phí):
+                </label>
+                <input
+                  type="password"
+                  value={aiCfg.api_key}
+                  onChange={(e) => setAiCfg({ ...aiCfg, api_key: e.target.value })}
+                  placeholder={aiCfg.provider === "gemini" ? "AIzaSy..." : "gsk_..."}
+                  className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm font-mono"
+                />
+                <p className="text-[11px] text-cyan-400 mt-1">
+                  Lấy key miễn phí tại: {aiCfg.provider === "gemini" ? "aistudio.google.com/apikey" : "console.groq.com/keys"}
+                </p>
+              </div>
+            )}
+
+            {aiCfg.provider === "ollama" && (
+              <div className="space-y-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Địa chỉ Ollama Local</label>
+                  <input
+                    type="text"
+                    value={aiCfg.ollama_url}
+                    onChange={(e) => setAiCfg({ ...aiCfg, ollama_url: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Model nhẹ khuyên dùng (hỗ trợ Tiếng Việt &amp; máy yếu/mobile)</label>
+                  <select
+                    value={aiCfg.ollama_model}
+                    onChange={(e) => setAiCfg({ ...aiCfg, ollama_model: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                  >
+                    <option value="qwen2.5:1.5b">Qwen2.5-1.5B (~1.1GB — Tiếng Việt tốt nhất &lt;2B)</option>
+                    <option value="gemma3:1b">Gemma-3-1B (~700MB — Siêu nhẹ, tóm tắt nhanh)</option>
+                    <option value="qwen2.5:0.5b">Qwen2.5-0.5B (~400MB — Chạy mượt trên điện thoại)</option>
+                    <option value="smollm2:1.7b">SmolLM2-1.7B (~1.1GB — Tối ưu thiết bị biên)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAiModalOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-border cursor-pointer">Đóng</button>
+              <button type="button" onClick={() => saveAiCfg(aiCfg)} className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Lưu cấu hình AI</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
