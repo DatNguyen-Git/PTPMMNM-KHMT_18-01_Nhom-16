@@ -24,6 +24,8 @@ import {
   X,
 } from "lucide-react";
 import { Header } from "@/components/Header";
+import { FloatingTranscriptPiP } from "@/components/FloatingTranscriptPiP";
+import { S2TMemoryChatbot } from "@/components/S2TMemoryChatbot";
 
 interface Segment {
   start: number;
@@ -59,6 +61,9 @@ interface RecordingDetail {
   transcript_edited_at?: string | null;
   segments: Segment[];
   audio_url: string;
+  mime_type?: string;
+  media_type?: 'audio' | 'video' | 'youtube' | 'live';
+  youtube_id?: string;
 }
 
 function fmtTime(sec: number): string {
@@ -89,7 +94,7 @@ export function AudioDetailView() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Audio playback & live follow-along state
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioRef = useRef<HTMLMediaElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const segRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const [playing, setPlaying] = useState(false);
@@ -105,6 +110,7 @@ export function AudioDetailView() {
 
   // AI Engine & BYOK API Key config (stored only in browser localStorage)
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [pendingAiAction, setPendingAiAction] = useState<{ type: 'translate'; target: 'en' | 'vi' } | { type: 'summarize' } | null>(null);
   const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
@@ -265,14 +271,14 @@ export function AudioDetailView() {
     if (el.paused) el.play().catch(() => {}); else el.pause();
   };
 
-  const handleTranslate = async (target: "en" | "vi") => {
+  const handleTranslate = async (target: "en" | "vi", cfgOverride?: typeof aiCfg) => {
     if (!rec) return;
     setTranslating(true);
     try {
       const res = await fetch(`/api.php?action=translate&id=${rec.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
-        body: JSON.stringify({ target_lang: target, ...aiCfg }),
+        body: JSON.stringify({ target_lang: target, ...(cfgOverride || aiCfg) }),
       });
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || "Dịch thất bại");
@@ -291,11 +297,28 @@ export function AudioDetailView() {
     }
   };
 
+  const requestAiAction = (act: { type: 'translate'; target: 'en' | 'vi' } | { type: 'summarize' }) => {
+    setPendingAiAction(act);
+    setAiModalOpen(true);
+  };
+
   const saveAiCfg = (next: typeof aiCfg) => {
+    if ((next.provider === "gemini" || next.provider === "groq") && !next.api_key.trim()) {
+      showToast("Vui lòng nhập API Key hoặc chuyển sang Model Local / Miễn phí!");
+      return;
+    }
     setAiCfg(next);
     localStorage.setItem("s2t_ai_cfg", JSON.stringify(next));
     setAiModalOpen(false);
-    showToast(`Đã chọn AI: ${next.provider === "local" ? "Model Local / Miễn phí sẵn có" : next.provider.toUpperCase()}`);
+    const act = pendingAiAction;
+    setPendingAiAction(null);
+    if (act?.type === "translate") {
+      handleTranslate(act.target, next);
+    } else if (act?.type === "summarize") {
+      handleAnalyze(next);
+    } else {
+      showToast(`Đã chọn AI: ${next.provider === "local" ? "Model Local / Miễn phí sẵn có" : next.provider.toUpperCase()}`);
+    }
   };
 
   const handleSaveInlineSegment = async (idx: number) => {
@@ -328,10 +351,10 @@ export function AudioDetailView() {
     }
   };
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = async (cfgOverride?: typeof aiCfg) => {
     if (!rec) return;
     showToast("Đang chạy AI tóm tắt & gắn Smart Tags...");
-    const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-User-Role": "editor" }, body: JSON.stringify(aiCfg) });
+    const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-User-Role": "editor" }, body: JSON.stringify(cfgOverride || aiCfg) });
     if ((await res.json()).ok) {
       showToast("Đã cập nhật Tóm tắt AI!");
       loadAll();
@@ -372,7 +395,7 @@ export function AudioDetailView() {
   const handleEnhanceVoice = async () => {
     if (!rec) return;
     setEnhancing(true);
-    showToast("Đang lọc tiếng ồn, gió, quạt & tăng cường giọng nói (FFmpeg Studio / MVSEP)...");
+    showToast("Đang lọc tiếng ồn gió/quạt bằng AI DeepFilterNet3 (48kHz Full-Band)...");
     try {
       const res = await fetch(`/api.php?action=enhance&id=${rec.id}`, {
         method: "POST",
@@ -533,6 +556,13 @@ export function AudioDetailView() {
             <a href={`/api.php?action=export&id=${rec.id}&format=txt`} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
               <Download className="h-3.5 w-3.5" /> .TXT
             </a>
+            <FloatingTranscriptPiP
+              mode="playback"
+              title={rec.title}
+              activeSpeaker={activeIdx >= 0 ? (segments[activeIdx]?.speaker || "") : ""}
+              activeText={activeIdx >= 0 ? (segments[activeIdx]?.text || "") : rec.effective_transcript.slice(0, 180)}
+              activeTranslation={activeIdx >= 0 ? (translatedSegs[activeIdx] || "") : ""}
+            />
             <a href={`/api.php?action=export&id=${rec.id}&format=srt`} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
               <Download className="h-3.5 w-3.5" /> .SRT
             </a>
@@ -541,15 +571,40 @@ export function AudioDetailView() {
 
         {/* Sticky Pro Audio Waveform Player */}
         <section className="s2t-card rounded-2xl p-4 space-y-3">
-          <audio
-            ref={audioRef}
-            src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
-            onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
-            className="hidden"
-          />
+          {rec.media_type === "youtube" && rec.youtube_id && (
+            <div className="rounded-xl overflow-hidden border border-cyan-500/30 bg-black aspect-video max-h-[340px] w-full">
+              <iframe
+                src={`https://www.youtube.com/embed/${rec.youtube_id}?rel=0&enablejsapi=1`}
+                title={rec.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                className="w-full h-full"
+              />
+            </div>
+          )}
+          {rec.media_type === "video" || (rec.mime_type || "").startsWith("video/") ? (
+            <video
+              ref={(el) => { audioRef.current = el; }}
+              src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
+              controls
+              playsInline
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
+              onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
+              className="w-full max-h-[360px] rounded-xl bg-black border border-cyan-500/30"
+            />
+          ) : (
+            <audio
+              ref={(el) => { audioRef.current = el; }}
+              src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
+              onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
+              className="hidden"
+            />
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={togglePlay} className="s2t-btn-primary h-11 w-11 rounded-full flex items-center justify-center cursor-pointer">
               {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
@@ -712,7 +767,7 @@ export function AudioDetailView() {
                   <button
                     type="button"
                     disabled={translating}
-                    onClick={() => handleTranslate("en")}
+                    onClick={() => requestAiAction({ type: "translate", target: "en" })}
                     className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "en" ? "s2t-pill-active" : "s2t-pill"}`}
                   >
                     <Languages className="h-3.5 w-3.5" /> {translating ? "Đang dịch..." : "Dịch → EN"}
@@ -720,7 +775,7 @@ export function AudioDetailView() {
                   <button
                     type="button"
                     disabled={translating}
-                    onClick={() => handleTranslate("vi")}
+                    onClick={() => requestAiAction({ type: "translate", target: "vi" })}
                     className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "vi" ? "s2t-pill-active" : "s2t-pill"}`}
                   >
                     <Languages className="h-3.5 w-3.5" /> Dịch → VI
@@ -884,7 +939,7 @@ export function AudioDetailView() {
                   <span key={tg} className="px-2 py-0.5 rounded-full text-[11px] font-semibold s2t-pill">#{tg}</span>
                 ))}
               </div>
-              <button type="button" onClick={handleAnalyze} className="w-full py-1.5 rounded-xl text-xs font-semibold s2t-pill cursor-pointer">
+              <button type="button" onClick={() => requestAiAction({ type: "summarize" })} className="w-full py-1.5 rounded-xl text-xs font-semibold s2t-pill cursor-pointer">
                 ↻ Phân tích &amp; Tóm tắt AI lại
               </button>
             </div>
@@ -1026,11 +1081,12 @@ export function AudioDetailView() {
 
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setAiModalOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-border cursor-pointer">Đóng</button>
-              <button type="button" onClick={() => saveAiCfg(aiCfg)} className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Lưu cấu hình AI</button>
+              <button type="button" onClick={() => saveAiCfg(aiCfg)} className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">{pendingAiAction ? "✨ Xác nhận & Chạy ngay" : "Lưu cấu hình AI"}</button>
             </div>
           </div>
         </div>
       )}
+      <S2TMemoryChatbot />
     </div>
   );
 }
