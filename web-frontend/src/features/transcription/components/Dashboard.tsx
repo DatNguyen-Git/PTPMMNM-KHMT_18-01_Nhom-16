@@ -87,6 +87,8 @@ export function Dashboard() {
 
   // Upload & Mic modal state
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadTab, setUploadTab] = useState<"file" | "youtube">("file");
+  const [ytUrl, setYtUrl] = useState("");
   const [upTitle, setUpTitle] = useState("");
   const [upTopic, setUpTopic] = useState("1");
   const [upDate, setUpDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -189,6 +191,33 @@ export function Dashboard() {
       setRecordingMic(true);
     } catch (e: any) {
       showToast(`Không thể truy cập Micro: ${e?.message || "Từ chối quyền"}`, true);
+    }
+  };
+
+  const handleYoutubeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ytUrl.trim()) {
+      showToast("Vui lòng dán đường dẫn YouTube hợp lệ.", true);
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await fetch("/api.php?action=import_youtube", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: JSON.stringify({ url: ytUrl.trim(), title: upTitle.trim(), topic_id: Number(upTopic || 1) }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Không thể nhập từ YouTube");
+      setUploadOpen(false);
+      setYtUrl("");
+      setUpTitle("");
+      showToast("Đã tải âm thanh từ YouTube, chép lời & phân tích AI thành công!");
+      await loadRecordings();
+    } catch (err: any) {
+      showToast(err?.message || "Lỗi tải YouTube", true);
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -722,6 +751,64 @@ export function Dashboard() {
               </button>
             </div>
 
+            <div className="flex gap-2 border-b border-border/60 pb-2.5">
+              <button
+                type="button"
+                onClick={() => setUploadTab("file")}
+                className={`flex-1 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${uploadTab === "file" ? "s2t-pill-active" : "s2t-pill"}`}
+              >
+                📁 Tải tệp / Thu Micro
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadTab("youtube")}
+                className={`flex-1 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${uploadTab === "youtube" ? "s2t-pill-active" : "s2t-pill"}`}
+              >
+                ▶ Nhập từ Link YouTube
+              </button>
+            </div>
+
+            {uploadTab === "youtube" ? (
+              <form onSubmit={handleYoutubeSubmit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Đường dẫn YouTube (tối đa 120s đầu) *</label>
+                  <input
+                    type="url"
+                    required
+                    value={ytUrl}
+                    onChange={(e) => setYtUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Tiêu đề tùy chỉnh (để trống để tự lấy từ YouTube)</label>
+                  <input
+                    type="text"
+                    value={upTitle}
+                    onChange={(e) => setUpTitle(e.target.value)}
+                    placeholder="VD: Bài giảng IELTS / Video hội thảo..."
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Chủ đề</label>
+                  <select
+                    value={upTopic}
+                    onChange={(e) => setUpTopic(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                  >
+                    {topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 rounded-xl text-sm border border-border hover:bg-accent cursor-pointer">Hủy</button>
+                  <button type="submit" disabled={uploading} className="s2t-btn-primary px-5 py-2 rounded-xl text-sm font-semibold cursor-pointer disabled:opacity-50">
+                    {uploading ? "Đang tải YouTube & chép lời..." : "Tải từ YouTube & Chép lời AI"}
+                  </button>
+                </div>
+              </form>
+            ) : (
             <form onSubmit={handleUploadSubmit} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-1">Tên bản ghi *</label>
@@ -835,6 +922,7 @@ export function Dashboard() {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

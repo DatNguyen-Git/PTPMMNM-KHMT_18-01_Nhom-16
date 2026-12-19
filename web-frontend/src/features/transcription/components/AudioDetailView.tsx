@@ -17,6 +17,7 @@ import {
   StickyNote,
   Trash2,
   Users,
+  Wand2,
 } from "lucide-react";
 import { Header } from "@/components/Header";
 
@@ -50,6 +51,7 @@ interface RecordingDetail {
   ai_tags: string[];
   ai_provider: string;
   asr_model: string;
+  denoise_applied?: boolean;
   transcript_edited_at?: string | null;
   segments: Segment[];
   audio_url: string;
@@ -104,6 +106,14 @@ export function AudioDetailView() {
   const [noteInput, setNoteInput] = useState("");
   const [speakerDrafts, setSpeakerDrafts] = useState<Record<string, string>>({});
 
+  // Speech Enhancement A/B state (Original vs Enhanced)
+  const [enhancing, setEnhancing] = useState(false);
+  const [hasEnhanced, setHasEnhanced] = useState(false);
+  const [useEnhanced, setUseEnhanced] = useState(false);
+
+  // Floating Text-Selection Hover Toolbar (bôi đen text -> thêm vào Ghi chú / Sao chép)
+  const [selMenu, setSelMenu] = useState<{ text: string; x: number; y: number; time: number } | null>(null);
+
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 3500);
@@ -128,6 +138,7 @@ export function AudioDetailView() {
         const map: Record<string, string> = {};
         spks.forEach((sp) => { map[sp] = sp; });
         setSpeakerDrafts(map);
+        if (d.denoise_applied) setHasEnhanced(true);
       }
       const nJson = await nRes.json().catch(() => []);
       if (Array.isArray(nJson)) setNotes(nJson);
@@ -146,7 +157,7 @@ export function AudioDetailView() {
     let cancelled = false;
     (async () => {
       try {
-        const resp = await fetch(`/audio.php?id=${rec.id}`);
+        const resp = await fetch(`/audio.php?id=${rec.id}${useEnhanced ? '&enhanced=1' : ''}`);
         const buf = await resp.arrayBuffer();
         const Ctx = window.AudioContext || (window as any).webkitAudioContext;
         if (!Ctx) return;
@@ -171,7 +182,7 @@ export function AudioDetailView() {
       }
     })();
     return () => { cancelled = true; };
-  }, [rec?.id]);
+  }, [rec?.id, useEnhanced]);
 
   // Draw Cyan -> Blue -> Violet waveform
   useEffect(() => {
@@ -310,6 +321,73 @@ export function AudioDetailView() {
     }
   };
 
+  const handleEnhanceVoice = async () => {
+    if (!rec) return;
+    setEnhancing(true);
+    showToast("Đang lọc tiếng ồn, gió, quạt & tăng cường giọng nói (FFmpeg Studio / MVSEP)...");
+    try {
+      const res = await fetch(`/api.php?action=enhance&id=${rec.id}`, {
+        method: "POST",
+        headers: { "X-User-Role": "editor" },
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "Enhance thất bại");
+      const savedPos = audioRef.current?.currentTime || 0;
+      setHasEnhanced(true);
+      setUseEnhanced(true);
+      showToast("✨ Đã lọc tiếng ồn gió/quạt xong! Đang phát bản giọng nói rõ nét (Enhanced).");
+      window.setTimeout(() => {
+        if (audioRef.current) {
+          audioRef.current.currentTime = savedPos;
+          audioRef.current.play().catch(() => {});
+        }
+      }, 300);
+    } catch (e: any) {
+      showToast(e?.message || "Lỗi Enhance giọng nói");
+    } finally {
+      setEnhancing(false);
+    }
+  };
+
+  const handleTranscriptMouseUp = () => {
+    const sel = window.getSelection();
+    const txt = sel ? sel.toString().trim() : "";
+    if (!txt || txt.length < 2 || !sel || sel.rangeCount === 0) {
+      setSelMenu(null);
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      setSelMenu(null);
+      return;
+    }
+    setSelMenu({
+      text: txt,
+      x: Math.max(120, Math.min(window.innerWidth - 140, rect.left + rect.width / 2)),
+      y: Math.max(60, rect.top - 12),
+      time: curTime,
+    });
+  };
+
+  const handleSaveSelectionToNote = async () => {
+    if (!rec || !selMenu) return;
+    const res = await fetch(`/api/v1/transcription/${rec.id}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        start_time: Number(selMenu.time.toFixed(2)),
+        quote: selMenu.text.slice(0, 120),
+        content: `Trích dẫn: "${selMenu.text}"`,
+      }),
+    });
+    if (res.ok) {
+      showToast(`📝 Đã thêm đoạn bôi đen vào Ghi chú (mốc ${fmtTime(selMenu.time)})!`);
+      setSelMenu(null);
+      window.getSelection()?.removeAllRanges();
+      loadAll();
+    }
+  };
+
   const handleDeleteNote = async (nid: string) => {
     await fetch(`/api/v1/notes/${nid}`, { method: "DELETE" });
     setNotes((prev) => prev.filter((n) => n.id !== nid));
@@ -340,6 +418,38 @@ export function AudioDetailView() {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <Header />
+      {selMenu && (
+        <div
+          style={{ position: "fixed", left: selMenu.x, top: selMenu.y, transform: "translate(-50%, -100%)", zIndex: 70 }}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/95 border border-cyan-400/70 shadow-2xl backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={handleSaveSelectionToNote}
+            className="s2t-btn-primary inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5" /> Thêm vào Ghi chú
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard.writeText(selMenu.text);
+              showToast("Đã sao chép đoạn bôi đen!");
+              setSelMenu(null);
+            }}
+            className="px-2 py-1 rounded-lg text-xs font-semibold text-cyan-200 hover:bg-white/10 cursor-pointer"
+          >
+            Sao chép
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelMenu(null)}
+            className="px-1.5 py-1 text-xs text-slate-400 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {toast && (
         <div className="fixed top-20 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900/95 border border-cyan-400/60 text-cyan-200 text-sm font-semibold shadow-2xl">
           {toast}
@@ -385,7 +495,7 @@ export function AudioDetailView() {
         <section className="s2t-card rounded-2xl p-4 space-y-3">
           <audio
             ref={audioRef}
-            src={`/audio.php?id=${rec.id}`}
+            src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
@@ -416,6 +526,36 @@ export function AudioDetailView() {
             >
               {[0.75, 1, 1.25, 1.5, 2].map((v) => <option key={v} value={v}>{v}x</option>)}
             </select>
+
+            <button
+              type="button"
+              disabled={enhancing}
+              onClick={handleEnhanceVoice}
+              className="s2t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+              title="Lọc tiếng ồn, gió, quạt & làm rõ giọng nói"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              {enhancing ? "Đang lọc ồn..." : "Làm rõ giọng (Enhance)"}
+            </button>
+
+            {hasEnhanced && (
+              <div className="inline-flex rounded-xl border border-cyan-500/35 overflow-hidden text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setUseEnhanced(false)}
+                  className={`px-2.5 py-1 cursor-pointer ${!useEnhanced ? "s2t-pill-active" : "bg-background"}`}
+                >
+                  Gốc
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUseEnhanced(true)}
+                  className={`px-2.5 py-1 cursor-pointer ${useEnhanced ? "s2t-pill-active" : "bg-background"}`}
+                >
+                  ✨ Đã lọc ồn
+                </button>
+              </div>
+            )}
 
             <div className="flex-1 min-w-[220px]">
               <canvas
@@ -494,7 +634,7 @@ export function AudioDetailView() {
                   </div>
 
                   {/* Multi-Speaker Synced Follow-Along Segments */}
-                  <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                  <div onMouseUp={handleTranscriptMouseUp} className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1 select-text">
                     {segments.map((seg, idx) => {
                       const spk = seg.speaker || "Người nói 1";
                       const spkNum = uniqueSpeakers.indexOf(spk);
