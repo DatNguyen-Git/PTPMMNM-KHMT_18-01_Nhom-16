@@ -15,6 +15,7 @@ import base64
 import subprocess
 from pydantic import BaseModel
 
+from app.diarizer import diarize_segments_by_voice
 from app.ai_providers import (
     analyze_transcript,
     analyze_with_config,
@@ -219,7 +220,7 @@ async def transcribe(
             "recording_id": recording_id,
             "status": "done",
             "text": result["text"],
-            "segments": assign_offline_speakers(result["segments"]),
+            "segments": diarize_segments_by_voice(denoised_path, result["segments"], fallback_fn=assign_offline_speakers),
             "language": language,
             "duration_sec": result["duration_sec"] or dur,
             "model": result["model"],
