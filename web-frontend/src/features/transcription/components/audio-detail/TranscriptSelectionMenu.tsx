@@ -43,7 +43,7 @@ export function TranscriptSelectionMenu({
                             onAddNote();
                         }}
                     >
-                        <Plus className="h-5 w-5" /> <span>Add Note</span>
+                        <Plus className="h-5 w-5" /> <span>Thêm ghi chú</span>
                     </button>
                     <div className="w-px h-5 bg-carbon-200 dark:bg-carbon-700" />
                     <button

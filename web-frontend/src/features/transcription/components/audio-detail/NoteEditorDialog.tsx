@@ -93,7 +93,7 @@ export function NoteEditorDialog({
                 <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-card)]">
                     <div className="flex items-center gap-2">
                         <StickyNote className="h-4 w-4 text-[var(--brand-solid)]" />
-                        <span className="font-semibold text-sm text-[var(--text-primary)]">Add Note</span>
+                        <span className="font-semibold text-sm text-[var(--text-primary)]">Thêm ghi chú</span>
                     </div>
                     <Button
                         variant="ghost"

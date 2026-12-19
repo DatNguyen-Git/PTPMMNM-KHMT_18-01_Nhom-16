@@ -73,7 +73,7 @@ export function NotesSidebar({ notes, onEdit, onDelete, onJumpTo }: NotesSidebar
             <div className="mt-1">
               <Textarea value={draft} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setDraft(e.target.value)} rows={3} />
               <div className="flex justify-end gap-2 mt-2">
-                <Button variant="ghost" size="sm" onClick={() => setEditingId(null)} className="h-7 px-2 text-xs">Cancel</Button>
+                <Button variant="ghost" size="sm" onClick={() => setEditingId(null)} className="h-7 px-2 text-xs">Hủy</Button>
                 <Button size="sm" onClick={() => handleSave(n.id)} className="h-7 px-2 text-xs gap-1">
                   <Save className="h-3.5 w-3.5" /> Save
                 </Button>

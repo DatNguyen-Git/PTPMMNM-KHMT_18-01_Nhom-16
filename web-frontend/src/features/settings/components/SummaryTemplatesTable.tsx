@@ -113,8 +113,8 @@ export function SummaryTemplatesTable({ onEdit, refreshTrigger = 0, disabled = f
                           <AlertDialogDescription className="text-[var(--text-secondary)]">Are you sure you want to delete "{tpl.name}"?</AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
-                          <AlertDialogCancel className="bg-[var(--bg-secondary)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-main)]">Cancel</AlertDialogCancel>
-                          <AlertDialogAction className="bg-[var(--error)] text-white hover:bg-[var(--error)]/90" onClick={() => handleDelete(tpl.id!)}>Delete</AlertDialogAction>
+                          <AlertDialogCancel className="bg-[var(--bg-secondary)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-main)]">Hủy</AlertDialogCancel>
+                          <AlertDialogAction className="bg-[var(--error)] text-white hover:bg-[var(--error)]/90" onClick={() => handleDelete(tpl.id!)}>Xóa</AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>
