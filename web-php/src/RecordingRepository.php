@@ -93,7 +93,7 @@ final class RecordingRepository
             SET status = 'done',
                 error_message = NULL,
                 raw_transcript = :raw_text,
-                edited_transcript = CASE WHEN edited_transcript = '' THEN :edited_text ELSE edited_transcript END,
+                edited_transcript = :edited_text,
                 segments_json = :segments_json,
                 asr_model = :asr_model,
                 asr_latency_ms = :asr_latency_ms,

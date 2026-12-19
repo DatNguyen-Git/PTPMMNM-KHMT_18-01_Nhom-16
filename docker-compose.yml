@@ -21,12 +21,14 @@ services:
       dockerfile: Dockerfile.asr
     environment:
       ASR_ENGINE: ${ASR_ENGINE:-auto}
-      ASR_MODEL: ${ASR_MODEL:-tiny}
+      ASR_MODEL: ${ASR_MODEL:-base}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       MVSEP_API_KEY: ${MVSEP_API_KEY:-}
       OLLAMA_URL: ${OLLAMA_URL:-}
+    volumes:
+      - ./storage/models:/root/.cache/huggingface
     ports:
       - "8001:8001"
 
@@ -42,6 +44,7 @@ services:
       DB_USERNAME: voice_user
       DB_PASSWORD: voice_pass
       ASR_SERVICE_URL: http://asr:8001
+      ASR_TIMEOUT_SECONDS: "120"
       APP_BASE_URL: http://127.0.0.1:8000
     volumes:
       - ./storage:/var/www/html/storage
