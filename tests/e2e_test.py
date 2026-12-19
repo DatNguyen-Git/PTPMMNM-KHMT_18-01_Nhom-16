@@ -199,6 +199,14 @@ def test_case7_translate_and_schedules(rec_id: int) -> None:
     http_json(f"{PHP_BASE}/api.php?action=schedule_delete&id={sid}", method="POST")
     print(f"[PASS] Case 7: AI Translation ({tr['data'].get('provider')}) & Meeting Schedules CRUD")
 
+
+def test_case8_speech_enhance(rec_id: int) -> None:
+    st_e, enh = http_json(f"{PHP_BASE}/api.php?action=enhance&id={rec_id}", method="POST")
+    assert st_e == 200 and enh.get("ok"), f"Enhance failed: {st_e} {enh}"
+    with urllib.request.urlopen(f"{PHP_BASE}/audio.php?id={rec_id}&enhanced=1", timeout=10) as resp:
+        assert resp.status == 200 and len(resp.read()) > 100
+    print(f"[PASS] Case 8: Speech Enhancement (FFmpeg highpass+afftdn+loudnorm) & enhanced audio stream (#{rec_id})")
+
 def main() -> int:
     test_health()
     id1 = test_case1_demo_an_anh_edit_and_search()
@@ -207,9 +215,10 @@ def main() -> int:
     test_case5_ai_summary_tags_sort_and_hybrid_search(id1)
     test_case6_multi_speaker_rename(id1)
     test_case7_translate_and_schedules(id1)
+    test_case8_speech_enhance(id1)
     test_case4_delete_sync_public_audio_and_embed_search(id3)
     http_json(f"{PHP_BASE}/api.php?action=delete&id={id1}", method="POST")
-    print("\nALL 7 S2T v3.0 E2E TESTS PASSED!")
+    print("\nALL 8 S2T v4.0 E2E TESTS PASSED!")
     return 0
 
 
