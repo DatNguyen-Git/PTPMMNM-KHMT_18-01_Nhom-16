@@ -184,3 +184,11 @@ Bản phát hành **`v1.1.0`** giữ nguyên 100% chuẩn Đề tài 10 đồng 
   - **MVSEP Free Vocal Isolation (`MVSEP_API_KEY`):** Khử nhiễu / tách giọng nói khỏi tạp âm trước khi chép lời (`denoise=1`).
   - **Ollama cục bộ (`OLLAMA_URL`):** Tóm tắt/gắn thẻ riêng tư hoàn toàn trên máy.
   - **Offline-First Vietnamese NLP (mặc định khi không điền key):** Tóm tắt trích rút tiếng Việt + trích xuất Smart Tags + xếp hạng ngữ nghĩa TF-IDF/n-gram chạy <5ms trên mọi máy CPU yếu.
+
+## 9. Giao diện v2.0 — Kế thừa trực tiếp Frontend mã nguồn mở Scriberr (MIT)
+Bản **`v2.0.0`** tích hợp trực tiếp toàn bộ giao diện React 19 + Tailwind CSS v4 + Radix UI + EmberPlayer từ dự án mã nguồn mở **[Scriberr](https://github.com/rishikanthc/Scriberr)** (MIT License, ghi nhận đầy đủ tại `THIRD_PARTY_LICENSES.md`) và đấu nối vào backend PHP 8.2 + PostgreSQL 16 + Python FastAPI của Nhóm 16 thông qua PHP adapter (`web-php/public/router.php` + `web-php/public/scriberr_api.php`):
+- `/` — **Dashboard** quản lý kho ghi âm, tìm kiếm, sắp xếp, tải tệp, thu âm trực tiếp & chuyển giao diện Sáng/Tối.
+- `/audio/:id` — **Audio Detail** với trình phát sóng âm, lời chép, đổi tên nhiều người nói (Speaker Rename), tóm tắt AI, ghi chú theo mốc thời gian (Notes), hỏi đáp (Chat) và xuất `.TXT`/`.SRT`.
+- `/settings` & `/settings/cli` — **Trang cài đặt đầy đủ** (Transcription Profiles, Account, API Keys, LLMs, Summary Templates, CLI Watcher).
+- `/classic` — Giao diện PHP thuần dự phòng (không cần Node/Vite).
+

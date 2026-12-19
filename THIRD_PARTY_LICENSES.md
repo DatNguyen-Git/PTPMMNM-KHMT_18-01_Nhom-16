@@ -52,3 +52,6 @@ Dự án tuân thủ đầy đủ kiểm kê **4 lớp giấy phép** theo yêu 
 | Groq Cloud API (`whisper-large-v3-turbo`) | Chép lời siêu tốc 0 MB RAM local | Free Tier API (Groq Terms of Use) |
 | MVSEP API (`mvsep.com`) | Tách giọng nói / khử nhiễu trước ASR | Free API Tier (MVSEP Terms) |
 | Ollama (`ollama.com`) | LLM cục bộ tùy chọn | MIT License |
+
+## Giao diện Frontend kế thừa trực tiếp (Upstream MIT UI)
+- **Scriberr Frontend (`web-frontend/`):** <https://github.com/rishikanthc/Scriberr> — **MIT License** (Copyright (c) Rishikanth Chigrupaati). Tích hợp nguyên bản giao diện React 19 + Tailwind CSS v4 + Radix UI + EmberPlayer và đấu nối qua PHP adapter `web-php/public/scriberr_api.php`.
