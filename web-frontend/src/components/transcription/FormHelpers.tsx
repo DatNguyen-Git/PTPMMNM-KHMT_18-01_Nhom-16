@@ -55,7 +55,7 @@ interface FormFieldProps {
 
 /**
  * FormField - A consistent wrapper for form inputs with optional tooltip description
- * Follows Scriberr design system
+ * Follows S2T design system
  */
 export function FormField({ label, htmlFor, description, optional, children }: FormFieldProps) {
     return (

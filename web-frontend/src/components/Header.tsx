@@ -7,7 +7,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Upload, Mic, Settings, LogOut, Home, Plus, Grip, Zap, Youtube, Video, Users, MonitorSpeaker } from "lucide-react";
-import { ScriberrLogo } from "./ScriberrLogo";
+import { S2TLogo } from "./S2TLogo";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { AudioRecorder } from "./AudioRecorder";
 import { SystemAudioRecorder } from "./SystemAudioRecorder";
@@ -139,7 +139,7 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 		<header className="sticky top-4 sm:top-6 z-50 glass rounded-[var(--radius-card)] px-4 py-3 sm:px-6 sm:py-4 transition-all duration-500 shadow-[var(--shadow-float)] border border-[var(--border-subtle)]">
 			<div className="flex items-center justify-between">
 				{/* Left side - Logo navigates home */}
-				<ScriberrLogo onClick={handleHomeClick} />
+				<S2TLogo onClick={handleHomeClick} />
 
 				{/* Right side - Plus (Add Audio), Grip Menu, Theme Switcher */}
 				<div className="flex items-center gap-2 sm:gap-3">
@@ -149,10 +149,10 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 							<Button
 								variant="default"
 								size="icon"
-								className="bg-gradient-to-br from-[#FFAB40] to-[#FF3D00] text-white shadow-[0_4px_12px_rgba(255,61,0,0.4)] hover:shadow-[0_6px_16px_rgba(255,61,0,0.5)] border-none h-8 w-8 sm:h-10 sm:w-10 rounded-lg transition-all hover:scale-105 active:scale-95 cursor-pointer"
+								className="bg-gradient-to-br from-[#22D3EE] to-[#8B5CF6] text-white shadow-[0_4px_12px_rgba(255,61,0,0.4)] hover:shadow-[0_6px_16px_rgba(255,61,0,0.5)] border-none h-8 w-8 sm:h-10 sm:w-10 rounded-lg transition-all hover:scale-105 active:scale-95 cursor-pointer"
 							>
 								<Plus className="h-5 w-5 sm:h-6 sm:w-6" />
-								<span className="sr-only">Add audio</span>
+								<span className="sr-only">Thêm ghi âm</span>
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent
@@ -167,7 +167,7 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 									<Zap className="h-4 w-4" />
 								</div>
 								<div>
-									<div className="font-medium text-sm">Quick Transcribe</div>
+									<div className="font-medium text-sm">Chép lời nhanh</div>
 									<div className="text-xs text-[var(--text-secondary)]">
 										Fast transcribe without saving
 									</div>
@@ -223,7 +223,7 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 									<Mic className="h-4 w-4" />
 								</div>
 								<div>
-									<div className="font-medium text-sm">Record Audio</div>
+									<div className="font-medium text-sm">Thu âm trực tiếp</div>
 									<div className="text-xs text-[var(--text-secondary)]">
 										Record using microphone
 									</div>
@@ -269,7 +269,7 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 								className="h-8 w-8 sm:h-10 sm:w-10 hover:bg-[var(--secondary)] rounded-[var(--radius-btn)] cursor-pointer text-[var(--text-secondary)]"
 							>
 								<Grip className="h-4 w-4 sm:h-5 sm:w-5" />
-								<span className="sr-only">Open menu</span>
+								<span className="sr-only">Mở menu</span>
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="w-48 glass-card border-[var(--border-subtle)] p-2 rounded-[var(--radius-card)] shadow-[var(--shadow-float)]">

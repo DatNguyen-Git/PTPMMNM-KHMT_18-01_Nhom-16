@@ -128,9 +128,9 @@ export function AudioVisualizer({
 
         // --- THEME GRADIENT (Electric Ember) ---
         const gradient = ctx.createLinearGradient(0, 0, 0, dimensions.height);
-        gradient.addColorStop(0, "#FFAB40"); // Top: Amber
+        gradient.addColorStop(0, "#22D3EE"); // Top: Amber
         gradient.addColorStop(0.5, "#FF6D1F"); // Mid: Orange
-        gradient.addColorStop(1, "#FF3D00");   // Bottom: Deep Red
+        gradient.addColorStop(1, "#8B5CF6");   // Bottom: Deep Red
 
         const draw = () => {
             // Ensure we have data array buffer
@@ -194,7 +194,7 @@ export function AudioVisualizer({
                         ctx.globalAlpha = 1.0;
                     } else if (j === peakTile && peakTile > 0 && isPlaying) {
                         // Floating Peak
-                        ctx.fillStyle = "#FFAB40";
+                        ctx.fillStyle = "#22D3EE";
                         ctx.globalAlpha = 0.5;
                         ctx.beginPath();
                         if (ctx.roundRect) {

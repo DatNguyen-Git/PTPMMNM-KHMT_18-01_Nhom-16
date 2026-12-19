@@ -17,7 +17,7 @@ export function ThemeSwitcher() {
       ) : (
         <Sun className="h-4 w-4" />
       )}
-      <span className="sr-only">Toggle theme</span>
+      <span className="sr-only">Đổi giao diện</span>
     </Button>
   )
 }
