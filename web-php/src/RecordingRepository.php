@@ -172,6 +172,34 @@ final class RecordingRepository
         return self::find($id);
     }
 
+
+    public static function renameSpeaker(int $id, string $oldSpeaker, string $newSpeaker): ?array
+    {
+        self::ensureAiColumns();
+        $rec = self::find($id);
+        if (!$rec) {
+            return null;
+        }
+        $oldClean = trim($oldSpeaker);
+        $newClean = trim($newSpeaker);
+        if ($oldClean === '' || $newClean === '') {
+            throw new InvalidArgumentException('Tên người nói cũ và mới không được để trống.');
+        }
+        $segs = $rec['segments'];
+        foreach ($segs as &$s) {
+            if (trim((string)($s['speaker'] ?? '')) === $oldClean) {
+                $s['speaker'] = $newClean;
+            }
+        }
+        unset($s);
+        $stmt = Database::pdo()->prepare('UPDATE recordings SET segments_json = :segs, updated_at = CURRENT_TIMESTAMP WHERE id = :id');
+        $stmt->execute([
+            ':segs' => json_encode($segs, JSON_UNESCAPED_UNICODE),
+            ':id' => $id,
+        ]);
+        return self::find($id);
+    }
+
     public static function find(int $id): ?array
     {
         self::ensureAiColumns();

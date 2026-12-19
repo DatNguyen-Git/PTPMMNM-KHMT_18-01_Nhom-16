@@ -240,6 +240,23 @@ try {
             }
             jsonOut(['ok' => true, 'suggested_topic' => $ai['suggested_topic'] ?? '', 'data' => RecordingRepository::find($id)]);
 
+        case 'rename_speaker':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $in = getInputData();
+            $updated = RecordingRepository::renameSpeaker(
+                $id,
+                (string)($in['old_speaker'] ?? ''),
+                (string)($in['new_speaker'] ?? '')
+            );
+            if (!$updated) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            jsonOut(['ok' => true, 'data' => $updated]);
+
         case 'update_transcript':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
@@ -288,7 +305,7 @@ try {
                         $n = $idx + 1;
                         $st = formatSrtTime((float)($s['start'] ?? 0));
                         $en = formatSrtTime((float)($s['end'] ?? 2));
-                        echo "{$n}\n{$st} --> {$en}\n" . trim((string)($s['text'] ?? '')) . "\n\n";
+                        $spk = trim((string)($s['speaker'] ?? '')); $lineTxt = ($spk !== '' ? "[{$spk}] " : '') . trim((string)($s['text'] ?? '')); echo "{$n}\n{$st} --> {$en}\n{$lineTxt}\n\n";
                     }
                 }
                 exit;
