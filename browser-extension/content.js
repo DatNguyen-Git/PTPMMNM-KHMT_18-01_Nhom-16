@@ -2,7 +2,15 @@
   if (window.__s2tExtInjected) return;
   window.__s2tExtInjected = true;
 
-  const CALL_HOSTS = ["meet.google.com", "discord.com", "zoom.us", "teams.microsoft.com", "youtube.com", "www.youtube.com"];
+  const CALL_HOSTS = [
+    "meet.google.com",
+    "discord.com",
+    "zoom.us",
+    "teams.microsoft.com",
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+  ];
   const isCallOrVideoHost = CALL_HOSTS.some((h) => location.hostname.includes(h));
   let detectedStreams = [];
   let s2tServer = "http://127.0.0.1:8000";
@@ -13,83 +21,102 @@
 
   try {
     chrome.storage?.local?.get(["s2tServer"], (d) => {
-      if (d?.s2tServer) s2tServer = d.s2tServer.replace(/\/$/, "");
+      if (d?.s2tServer) s2tServer = String(d.s2tServer).replace(/\/$/, "");
     });
   } catch {}
 
-  function scanDomMedia() {
-    const found = new Set(detectedStreams);
-    document.querySelectorAll("video, audio, source").forEach((el) => {
-      const src = el.currentSrc || el.getAttribute("src") || "";
-      if (src && (src.startsWith("http") || src.startsWith("blob:"))) {
-        found.add(src);
-      }
-    });
-    detectedStreams = Array.from(found).slice(0, 20);
-    updateBadgeAndVisibility();
+  function el(tag, css, text) {
+    const node = document.createElement(tag);
+    if (css) node.style.cssText = css;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
-  // Create floating S2T icon + expandable panel
-  const host = document.createElement("div");
+  // Root container (Zero innerHTML — 100% Trusted Types CSP safe on YouTube & Discord!)
+  const host = el("div", "position:fixed;bottom:22px;right:22px;z-index:2147483647;font-family:system-ui,-apple-system,sans-serif;");
   host.id = "s2t-floating-root";
-  host.style.cssText = "position:fixed;bottom:22px;right:22px;z-index:2147483647;font-family:system-ui,-apple-system,sans-serif;";
 
-  const fab = document.createElement("button");
+  // Floating Action Button (S2T Logo + Live + Media Count Badge)
+  const fab = el(
+    "button",
+    "display:none;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;border:none;cursor:pointer;color:#fff;font-weight:800;font-size:13px;background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);box-shadow:0 10px 28px rgba(6,182,212,.45);"
+  );
   fab.type = "button";
-  fab.title = "S2T — Chuyển tiếp media & Transcript Realtime trực tiếp";
-  fab.style.cssText = "display:none;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;border:none;cursor:pointer;color:#fff;font-weight:800;font-size:13px;background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);box-shadow:0 10px 28px rgba(6,182,212,.42);";
-  fab.innerHTML = `<img src="${chrome.runtime.getURL("s2t-logo.png")}" style="width:20px;height:20px;border-radius:50%;background:#fff;padding:1px;" /><span>S2T Live</span><span id="s2t-media-badge" style="background:rgba(15,23,42,.35);padding:1px 7px;border-radius:999px;font-size:11px;">0</span>`;
+  fab.title = "S2T — Chuyển tiếp m3u8/Audio & Transcript Realtime trực tiếp";
 
-  const panel = document.createElement("div");
-  panel.style.cssText = "display:none;width:380px;max-width:92vw;border-radius:16px;overflow:hidden;background:#0f172a;color:#f8fafc;border:1px solid rgba(6,182,212,.5);box-shadow:0 20px 50px rgba(0,0,0,.6);margin-bottom:10px;";
-  panel.innerHTML = `
-    <div style="background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;">
-      <div style="font-weight:800;font-size:13px;">S2T — Transcript Nổi &amp; Chuyển tiếp</div>
-      <button id="s2t-panel-close" style="background:rgba(15,23,42,.35);color:#fff;border:none;border-radius:8px;padding:3px 9px;cursor:pointer;font-size:12px;font-weight:700;">Đóng</button>
-    </div>
-    <div style="padding:10px 12px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #1e293b;">
-      <select id="s2t-lang-sel" style="background:#1e293b;color:#fff;border:1px solid #334155;border-radius:8px;padding:4px 8px;font-size:12px;">
-        <option value="vi-VN">Tiếng Việt</option>
-        <option value="en-US">English</option>
-      </select>
-      <button id="s2t-rec-toggle" style="flex:1;background:#06B6D4;color:#020617;border:none;border-radius:8px;padding:6px 10px;font-weight:800;font-size:12px;cursor:pointer;">🎙 Bật Transcript Realtime</button>
-      <button id="s2t-forward-btn" style="background:#3B82F6;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-weight:700;font-size:12px;cursor:pointer;">↗ Mở S2T</button>
-    </div>
-    <div id="s2t-live-box" style="height:170px;overflow-y:auto;padding:10px 12px;font-size:13px;line-height:1.5;">
-      <div style="color:#94a3b8;font-size:12px;">Bấm <b>Bật Transcript Realtime</b> để hiển thị lời thoại trực tiếp ngay trong cuộc gọi Meet/Discord hoặc khi xem phim/YouTube.</div>
-    </div>
-    <div id="s2t-streams-wrap" style="padding:8px 12px;background:#020617;border-top:1px solid #1e293b;max-height:110px;overflow-y:auto;">
-      <div style="font-size:11px;font-weight:700;color:#22d3ee;margin-bottom:4px;">📡 Nguồn m3u8 / Audio / Video phát hiện tự động:</div>
-      <div id="s2t-streams-list" style="font-size:11px;color:#cbd5e1;">Đang quét nguồn media...</div>
-    </div>
-  `;
+  const logoImg = el("img", "width:20px;height:20px;border-radius:50%;background:#fff;padding:1px;");
+  logoImg.src = chrome.runtime.getURL("s2t-logo.png");
+  logoImg.alt = "S2T";
+  const fabLabel = el("span", "", "S2T Live");
+  const badgeEl = el("span", "background:rgba(15,23,42,.38);padding:1px 7px;border-radius:999px;font-size:11px;", "0");
+  badgeEl.id = "s2t-media-badge";
+  fab.append(logoImg, fabLabel, badgeEl);
 
-  host.appendChild(panel);
-  host.appendChild(fab);
+  // Expandable Realtime Transcript & m3u8/Audio Forward Panel
+  const panel = el(
+    "div",
+    "display:none;width:390px;max-width:92vw;border-radius:16px;overflow:hidden;background:#0f172a;color:#f8fafc;border:1px solid rgba(6,182,212,.55);box-shadow:0 20px 50px rgba(0,0,0,.65);margin-bottom:10px;"
+  );
+
+  // Header
+  const hdr = el("div", "background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;");
+  const hdrTitle = el("div", "font-weight:800;font-size:13px;color:#fff;", "S2T — Transcript Nổi & Bắt m3u8/Audio");
+  const closeBtn = el("button", "background:rgba(15,23,42,.38);color:#fff;border:none;border-radius:8px;padding:3px 9px;cursor:pointer;font-size:12px;font-weight:700;", "Đóng");
+  closeBtn.type = "button";
+  hdr.append(hdrTitle, closeBtn);
+
+  // Controls bar
+  const bar = el("div", "padding:10px 12px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #1e293b;");
+  const langSel = el("select", "background:#1e293b;color:#fff;border:1px solid #334155;border-radius:8px;padding:4px 8px;font-size:12px;");
+  const optVi = el("option", "", "Tiếng Việt");
+  optVi.value = "vi-VN";
+  const optEn = el("option", "", "English");
+  optEn.value = "en-US";
+  langSel.append(optVi, optEn);
+
+  const recBtn = el("button", "flex:1;background:#06B6D4;color:#020617;border:none;border-radius:8px;padding:6px 10px;font-weight:800;font-size:12px;cursor:pointer;", "🎙 Bật Transcript");
+  recBtn.type = "button";
+  const saveBtn = el("button", "background:#10B981;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-weight:700;font-size:12px;cursor:pointer;", "💾 Lưu");
+  saveBtn.type = "button";
+  const fwdBtn = el("button", "background:#3B82F6;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-weight:700;font-size:12px;cursor:pointer;", "↗ S2T");
+  fwdBtn.type = "button";
+  bar.append(langSel, recBtn, saveBtn, fwdBtn);
+
+  // Live transcript box
+  const liveBox = el("div", "height:175px;overflow-y:auto;padding:10px 12px;font-size:13px;line-height:1.5;");
+  liveBox.appendChild(
+    el("div", "color:#94a3b8;font-size:12px;", "Bấm Bật Transcript để hiện lời thoại trực tiếp ngay trong Discord, YouTube, Google Meet và lưu thẳng về S2T.")
+  );
+
+  // Detected m3u8 / Audio / Video streams box
+  const streamsWrap = el("div", "padding:8px 12px;background:#020617;border-top:1px solid #1e293b;max-height:120px;overflow-y:auto;");
+  streamsWrap.appendChild(el("div", "font-size:11px;font-weight:700;color:#22d3ee;margin-bottom:4px;", "📡 Nguồn m3u8 / Audio / Video phát hiện tự động:"));
+  const streamsList = el("div", "font-size:11px;color:#cbd5e1;", "Đang quét nguồn media...");
+  streamsWrap.appendChild(streamsList);
+
+  panel.append(hdr, bar, liveBox, streamsWrap);
+  host.append(panel, fab);
   document.documentElement.appendChild(host);
 
   function renderStreams() {
-    const listEl = panel.querySelector("#s2t-streams-list");
-    const badgeEl = fab.querySelector("#s2t-media-badge");
-    if (badgeEl) badgeEl.textContent = String(detectedStreams.length);
-    if (!listEl) return;
+    badgeEl.textContent = String(detectedStreams.length);
+    streamsList.replaceChildren();
     if (detectedStreams.length === 0) {
-      listEl.innerHTML = `<span style="color:#64748b;">Chưa thấy nguồn m3u8/audio — vẫn có thể chép lời trực tiếp cuộc gọi.</span>`;
+      streamsList.appendChild(el("span", "color:#64748b;", "Chưa thấy link m3u8/audio — vẫn có thể bật Transcript Realtime cuộc gọi."));
       return;
     }
-    listEl.innerHTML = detectedStreams.slice(0, 5).map((u) => {
-      const shortUrl = u.length > 52 ? u.slice(0, 52) + "…" : u;
-      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${u}">${shortUrl}</span>
-        <button data-s2t-url="${u}" class="s2t-send-media" style="background:#8B5CF6;color:#fff;border:none;border-radius:6px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;flex-shrink:0;">Chuyển S2T</button>
-      </div>`;
-    }).join("");
-    listEl.querySelectorAll(".s2t-send-media").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const mediaUrl = btn.getAttribute("data-s2t-url") || location.href;
-        const target = `${s2tServer}/?import_url=${encodeURIComponent(mediaUrl)}&title=${encodeURIComponent(document.title)}`;
-        window.open(target, "_blank");
+    detectedStreams.slice(0, 6).forEach((u) => {
+      const row = el("div", "display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;");
+      const shortUrl = u.length > 48 ? u.slice(0, 48) + "…" : u;
+      const lbl = el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", shortUrl);
+      lbl.title = u;
+      const sendBtn = el("button", "background:#8B5CF6;color:#fff;border:none;border-radius:6px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;flex-shrink:0;", "Chuyển S2T");
+      sendBtn.type = "button";
+      sendBtn.addEventListener("click", () => {
+        window.open(`${s2tServer}/?import_url=${encodeURIComponent(u)}&title=${encodeURIComponent(document.title)}`, "_blank");
       });
+      row.append(lbl, sendBtn);
+      streamsList.appendChild(row);
     });
   }
 
@@ -99,21 +126,41 @@
     renderStreams();
   }
 
+  function scanDomMedia() {
+    const found = new Set(detectedStreams);
+    document.querySelectorAll("video, audio, source").forEach((node) => {
+      const src = node.currentSrc || node.getAttribute("src") || "";
+      if (src && (src.startsWith("http") || src.startsWith("blob:"))) {
+        found.add(src);
+      }
+    });
+    detectedStreams = Array.from(found).slice(0, 20);
+    updateBadgeAndVisibility();
+  }
+
   function renderLiveLines(interim = "") {
-    const box = panel.querySelector("#s2t-live-box");
-    if (!box) return;
-    const html = liveLines.slice(-8).map((l) => `<div style="margin-bottom:6px;padding:5px 8px;border-radius:8px;background:#1e293b;border-left:3px solid #06B6D4;"><div style="font-size:10px;color:#38bdf8;font-weight:700;">[${l.start}s] ${l.speaker}</div><div>${l.text}</div></div>`).join("");
-    const intHtml = interim ? `<div style="color:#94a3b8;font-style:italic;">🎙 ${interim}...</div>` : "";
-    box.innerHTML = html + intHtml || `<div style="color:#94a3b8;font-size:12px;">🎙 Đang lắng nghe cuộc gọi / video...</div>`;
-    box.scrollTop = box.scrollHeight;
+    liveBox.replaceChildren();
+    if (liveLines.length === 0 && !interim) {
+      liveBox.appendChild(el("div", "color:#94a3b8;font-size:12px;", "🎙 Đang lắng nghe cuộc gọi / video..."));
+      return;
+    }
+    liveLines.slice(-8).forEach((l) => {
+      const card = el("div", "margin-bottom:6px;padding:5px 8px;border-radius:8px;background:#1e293b;border-left:3px solid #06B6D4;");
+      card.appendChild(el("div", "font-size:10px;color:#38bdf8;font-weight:700;", `[${l.start}s] ${l.speaker}`));
+      card.appendChild(el("div", "font-size:13px;color:#f8fafc;", l.text));
+      liveBox.appendChild(card);
+    });
+    if (interim) {
+      liveBox.appendChild(el("div", "color:#94a3b8;font-style:italic;", `🎙 ${interim}...`));
+    }
+    liveBox.scrollTop = liveBox.scrollHeight;
   }
 
   function stopRec() {
     try { recognition?.stop(); } catch {}
     recognition = null;
     listening = false;
-    const btn = panel.querySelector("#s2t-rec-toggle");
-    if (btn) btn.textContent = "🎙 Bật Transcript Realtime";
+    recBtn.textContent = "🎙 Bật Transcript";
   }
 
   function startRec() {
@@ -124,9 +171,8 @@
     }
     stopRec();
     startedAt = Date.now();
-    const langSel = panel.querySelector("#s2t-lang-sel");
     const sr = new SR();
-    sr.lang = langSel ? langSel.value : "vi-VN";
+    sr.lang = langSel.value || "vi-VN";
     sr.continuous = true;
     sr.interimResults = true;
     sr.onresult = (ev) => {
@@ -143,48 +189,51 @@
       }
       renderLiveLines(interim.trim());
     };
-    sr.onend = () => { listening = false; };
+    sr.onend = () => { listening = false; recBtn.textContent = "🎙 Bật Transcript"; };
     recognition = sr;
     sr.start();
     listening = true;
-    const btn = panel.querySelector("#s2t-rec-toggle");
-    if (btn) btn.textContent = "⏹ Dừng Transcript";
+    recBtn.textContent = "⏹ Dừng";
     renderLiveLines();
+  }
+
+  function saveLiveToS2T() {
+    if (liveLines.length === 0) {
+      alert("Chưa có đoạn thoại nào để lưu — hãy bấm Bật Transcript trước.");
+      return;
+    }
+    const payload = {
+      title: `Extension Live — ${document.title.slice(0, 60)}`,
+      transcript: liveLines.map((l) => l.text).join(" "),
+      segments: liveLines,
+      source_info: `Extension (${location.hostname}): ${location.href}`,
+    };
+    chrome.runtime.sendMessage({ type: "S2T_SAVE_TRANSCRIPT", server: s2tServer, payload }, (res) => {
+      if (res?.ok) {
+        const rid = res?.data?.data?.id;
+        liveLines = [];
+        renderLiveLines();
+        alert(`✅ Đã lưu lời chép trực tiếp vào kho S2T${rid ? ` (#${rid})` : ""}!`);
+      } else {
+        alert("Không thể lưu về S2T tại " + s2tServer + (res?.error ? ` (${res.error})` : ""));
+      }
+    });
   }
 
   fab.addEventListener("click", () => {
     panel.style.display = panel.style.display === "none" ? "block" : "none";
     scanDomMedia();
   });
-
-  panel.querySelector("#s2t-rec-toggle")?.addEventListener("click", () => {
-    if (listening) stopRec(); else startRec();
-  });
-
-  panel.querySelector("#s2t-forward-btn")?.addEventListener("click", () => {
+  recBtn.addEventListener("click", () => (listening ? stopRec() : startRec()));
+  saveBtn.addEventListener("click", () => saveLiveToS2T());
+  fwdBtn.addEventListener("click", () => {
     window.open(`${s2tServer}/?import_url=${encodeURIComponent(location.href)}&title=${encodeURIComponent(document.title)}`, "_blank");
   });
-
-  panel.querySelector("#s2t-panel-close")?.addEventListener("click", async () => {
+  closeBtn.addEventListener("click", () => {
     stopRec();
     panel.style.display = "none";
     if (liveLines.length > 0 && confirm(`Bạn có muốn lưu ${liveLines.length} đoạn lời chép vừa thu vào kho S2T không?`)) {
-      try {
-        await fetch(`${s2tServer}/api.php?action=save_live_transcript`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
-          body: JSON.stringify({
-            title: `Extension Live — ${document.title.slice(0, 60)}`,
-            transcript: liveLines.map((l) => l.text).join(" "),
-            segments: liveLines,
-            source_info: `Extension (${location.hostname})`,
-          }),
-        });
-        liveLines = [];
-        alert("✅ Đã lưu lời chép trực tiếp vào kho S2T!");
-      } catch {
-        alert("Không thể kết nối máy chủ S2T tại " + s2tServer);
-      }
+      saveLiveToS2T();
     }
   });
 
@@ -202,12 +251,16 @@
     }
   });
 
-  chrome.runtime.sendMessage({ type: "S2T_GET_STREAMS" }, (res) => {
-    if (res?.streams?.length) {
-      detectedStreams = Array.from(new Set([...res.streams, ...detectedStreams])).slice(0, 20);
-    }
+  try {
+    chrome.runtime.sendMessage({ type: "S2T_GET_STREAMS" }, (res) => {
+      if (res?.streams?.length) {
+        detectedStreams = Array.from(new Set([...res.streams, ...detectedStreams])).slice(0, 20);
+      }
+      scanDomMedia();
+    });
+  } catch {
     scanDomMedia();
-  });
+  }
 
   const obs = new MutationObserver(() => scanDomMedia());
   obs.observe(document.documentElement, { childList: true, subtree: true });
