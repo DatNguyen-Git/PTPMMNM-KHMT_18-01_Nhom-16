@@ -21,6 +21,9 @@ if (!$row || !is_file((string)$row['audio_path'])) {
 }
 
 $path = (string)$row['audio_path'];
+if (isset($_GET['enhanced']) && $_GET['enhanced'] === '1' && is_file($path . '.enhanced.wav')) {
+    $path = $path . '.enhanced.wav';
+}
 $size = filesize($path);
 $mime = (string)$row['mime_type'] ?: 'audio/wav';
 
