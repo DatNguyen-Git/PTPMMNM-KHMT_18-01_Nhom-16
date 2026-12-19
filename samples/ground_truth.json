@@ -1,0 +1,29 @@
+[
+  {
+    "id": "demo_an_anh",
+    "file": "audio/demo_an_anh.wav",
+    "title": "Giới thiệu sinh viên An (Ca demo hiệu đính)",
+    "source": "Tự thu nhóm 16 (có đồng ý người nói, CC0-1.0)",
+    "speaker_consent": true,
+    "contains_proper_nouns": true,
+    "reference_transcript": "Xin chào, tôi tên là An, sinh viên khoa Khoa học Máy tính học môn Phát triển phần mềm mã nguồn mở."
+  },
+  {
+    "id": "demo_common_voice_01",
+    "file": "audio/demo_common_voice_01.wav",
+    "title": "Mẫu kiểm thử chuẩn kiểu Common Voice tiếng Việt",
+    "source": "Mô phỏng cấu trúc Mozilla Common Voice Vi (CC0-1.0)",
+    "speaker_consent": true,
+    "contains_proper_nouns": false,
+    "reference_transcript": "Hệ thống lưu trữ và tra cứu bản ghi âm tiếng Việt hoạt động ổn định trên Linux."
+  },
+  {
+    "id": "demo_terms_postgres",
+    "file": "audio/demo_terms_postgres.wav",
+    "title": "Thuật ngữ kỹ thuật FastAPI và PostgreSQL",
+    "source": "Tự thu nhóm 16 (có đồng ý người nói, CC0-1.0)",
+    "speaker_consent": true,
+    "contains_proper_nouns": true,
+    "reference_transcript": "Nhóm 16 sử dụng FastAPI, PostgreSQL và faster-whisper để chép lời và lập chỉ mục tìm kiếm."
+  }
+]
