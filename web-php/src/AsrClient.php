@@ -31,6 +31,34 @@ final class AsrClient
         return self::postJson($url, ['text' => $text, 'topics' => array_values($topicNames)], 20);
     }
 
+    public static function enhance(string $filePath, string $originalFilename): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/enhance';
+        if (!is_file($filePath)) {
+            return ['ok' => false, 'error' => 'Không tìm thấy tệp âm thanh gốc.'];
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => ['file' => new CURLFile($filePath, 'application/octet-stream', $originalFilename)],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 60,
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code >= 200 && $code < 300 && is_string($raw) && strlen($raw) > 44) {
+            return ['ok' => true, 'bytes' => $raw];
+        }
+        return ['ok' => false, 'error' => 'Lỗi tăng cường giọng nói (HTTP ' . $code . ').'];
+    }
+
+    public static function importYoutube(string $ytUrl, int $maxDuration = 120): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/import-youtube';
+        return self::postJson($url, ['url' => $ytUrl, 'max_duration' => $maxDuration], 95);
+    }
+
     public static function translate(string $text, array $segments, string $targetLang = 'en'): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/translate';

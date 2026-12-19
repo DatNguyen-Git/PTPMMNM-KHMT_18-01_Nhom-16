@@ -225,6 +225,77 @@ try {
             }
             jsonOut(['ok' => true, 'data' => RecordingRepository::find($id)]);
 
+        case 'enhance':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $stmt = Database::pdo()->prepare('SELECT id, audio_path, audio_filename FROM recordings WHERE id = :id');
+            $stmt->execute([':id' => $id]);
+            $row = $stmt->fetch();
+            if (!$row) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            $enh = AsrClient::enhance((string)$row['audio_path'], (string)$row['audio_filename']);
+            if (!$enh['ok']) {
+                jsonOut(['ok' => false, 'error' => $enh['error']], 502);
+            }
+            $enhPath = (string)$row['audio_path'] . '.enhanced.wav';
+            file_put_contents($enhPath, $enh['bytes']);
+            $upd = Database::pdo()->prepare('UPDATE recordings SET denoise_applied = :d, updated_at = CURRENT_TIMESTAMP WHERE id = :id');
+            $upd->execute([':d' => Database::driver() === 'pgsql' ? 'true' : 1, ':id' => $id]);
+            $rec = RecordingRepository::find($id);
+            $rec['enhanced_audio_url'] = rtrim(Config::get('APP_BASE_URL', 'http://127.0.0.1:8000'), '/') . '/audio.php?id=' . $id . '&enhanced=1';
+            jsonOut(['ok' => true, 'data' => $rec]);
+
+        case 'import_youtube':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $in = getInputData();
+            $ytUrl = trim((string)($in['url'] ?? ''));
+            if ($ytUrl === '') {
+                jsonOut(['ok' => false, 'error' => 'Vui lòng nhập đường dẫn YouTube.'], 422);
+            }
+            $maxDur = Config::getInt('MAX_AUDIO_DURATION_SEC', 120);
+            $dl = AsrClient::importYoutube($ytUrl, $maxDur);
+            if (!$dl['ok'] || !isset($dl['data']['audio_b64'])) {
+                jsonOut(['ok' => false, 'error' => 'Không thể tải âm thanh từ YouTube (kiểm tra link công khai hoặc mạng).'], 502);
+            }
+            $bytes = base64_decode((string)$dl['data']['audio_b64'], true);
+            if ($bytes === false || strlen($bytes) < 44) {
+                jsonOut(['ok' => false, 'error' => 'Dữ liệu âm thanh YouTube không hợp lệ.'], 502);
+            }
+            $origName = (string)($dl['data']['filename'] ?? 'youtube.wav');
+            $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $origName;
+            $destPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $storedName;
+            file_put_contents($destPath, $bytes);
+
+            $title = trim((string)($in['title'] ?? '')) ?: (string)($dl['data']['title'] ?? 'YouTube Audio');
+            $recId = RecordingRepository::create([
+                'topic_id' => (int)($in['topic_id'] ?? 1),
+                'title' => $title,
+                'recorded_at' => date('Y-m-d'),
+                'source_info' => 'YouTube: ' . $ytUrl,
+                'consent_confirmed' => true,
+                'audio_filename' => $origName,
+                'audio_path' => $destPath,
+                'mime_type' => 'audio/wav',
+                'duration_sec' => (float)($dl['data']['duration_sec'] ?? 10.0),
+                'status' => 'pending',
+            ]);
+            RecordingRepository::markProcessing($recId);
+            $asr = AsrClient::transcribe($destPath, $origName, $recId);
+            if ($asr['ok']) {
+                RecordingRepository::updateAsrSuccess($recId, (string)$asr['text'], (array)$asr['segments'], (string)$asr['model'], (int)$asr['latency_ms'], (float)$asr['duration_sec']);
+                runAiAnalyzeForRecording($recId, (string)$asr['text']);
+            } else {
+                RecordingRepository::markError($recId, (string)$asr['error']);
+            }
+            jsonOut(['ok' => true, 'data' => RecordingRepository::find($recId)], 201);
+
         case 'translate':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
