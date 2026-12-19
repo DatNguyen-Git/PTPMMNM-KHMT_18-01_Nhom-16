@@ -495,3 +495,70 @@ button[class*="bg-orange-"]:hover {
   background: rgba(6, 182, 212, 0.32);
   color: inherit;
 }
+
+/* S2T LOCKED ICON & SURFACE PALETTE v2.2 */
+:root, .dark {
+  --s2t-cyan: #06b6d4;
+  --s2t-cyan-bright: #22d3ee;
+  --s2t-blue: #3b82f6;
+  --s2t-violet: #8b5cf6;
+  --s2t-gradient: linear-gradient(135deg, #06b6d4 0%, #3b82f6 52%, #8b5cf6 100%);
+}
+
+/* Lock ALL Lucide / UI icons to the S2T logo gradient/cyan-violet palette */
+svg.lucide {
+  stroke: url(#s2t-grad) !important;
+}
+button.s2t-btn-primary svg.lucide,
+button[class*="bg-gradient-to-r"] svg.lucide {
+  stroke: #ffffff !important;
+}
+
+/* Custom S2T Brand Surfaces & Interactive Glows */
+.s2t-gradient-text {
+  background: linear-gradient(135deg, #22d3ee 0%, #60a5fa 50%, #a78bfa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.s2t-btn-primary {
+  background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 52%, #8b5cf6 100%) !important;
+  color: #ffffff !important;
+  border: 0 !important;
+  box-shadow: 0 6px 20px rgba(59, 130, 246, 0.35);
+  transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+.s2t-btn-primary:hover {
+  filter: brightness(1.09);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgba(139, 92, 246, 0.42);
+}
+.s2t-card {
+  background: var(--card);
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+.s2t-card:hover {
+  border-color: rgba(34, 211, 238, 0.6);
+  box-shadow: 0 12px 32px rgba(6, 182, 212, 0.12), 0 4px 16px rgba(139, 92, 246, 0.12);
+}
+.s2t-pill {
+  background: linear-gradient(135deg, rgba(6,182,212,0.14), rgba(139,92,246,0.14));
+  border: 1px solid rgba(59,130,246,0.3);
+  color: #0284c7;
+}
+.dark .s2t-pill {
+  color: #67e8f9;
+}
+.s2t-pill-active {
+  background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 52%, #8b5cf6 100%) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+mark {
+  background: rgba(6, 182, 212, 0.26);
+  color: inherit;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-weight: 700;
+}
