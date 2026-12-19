@@ -140,6 +140,7 @@ export function AudioDetailView() {
 
   // Speech Enhancement A/B state (Original vs Enhanced)
   const [enhancing, setEnhancing] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [hasEnhanced, setHasEnhanced] = useState(false);
   const [useEnhanced, setUseEnhanced] = useState(false);
 
@@ -392,6 +393,27 @@ export function AudioDetailView() {
     }
   };
 
+  const handleRetranscribe = async () => {
+    if (!rec) return;
+    setTranscribing(true);
+    showToast("Đang chạy AI Transcript (chép lời & tách người nói)...");
+    try {
+      const res = await fetch(`/api.php?action=retry&id=${rec.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: "{}",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Chép lời thất bại");
+      showToast("✅ Đã chạy lại Transcript thành công!");
+      await loadAll();
+    } catch (e: any) {
+      showToast(e?.message || "Lỗi chạy Transcript");
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
   const handleEnhanceVoice = async () => {
     if (!rec) return;
     setEnhancing(true);
@@ -556,6 +578,16 @@ export function AudioDetailView() {
             <a href={`/api.php?action=export&id=${rec.id}&format=txt`} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
               <Download className="h-3.5 w-3.5" /> .TXT
             </a>
+            <button
+              type="button"
+              disabled={transcribing}
+              onClick={handleRetranscribe}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-cyan-500/50 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-600 dark:text-cyan-300 cursor-pointer"
+              title="Chạy AI chép lời (Transcript) cho bản ghi này"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {transcribing ? "Đang Transcript..." : "Transcript"}
+            </button>
             <FloatingTranscriptPiP
               mode="playback"
               title={rec.title}

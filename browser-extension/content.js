@@ -189,6 +189,13 @@
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === "S2T_OPEN_TRANSCRIPT") {
+      fab.style.display = "inline-flex";
+      panel.style.display = "block";
+      scanDomMedia();
+      if (!listening) startRec();
+      return;
+    }
     if (msg?.type === "S2T_MEDIA_DETECTED" && Array.isArray(msg.streams)) {
       detectedStreams = Array.from(new Set([...msg.streams, ...detectedStreams])).slice(0, 20);
       updateBadgeAndVisibility();

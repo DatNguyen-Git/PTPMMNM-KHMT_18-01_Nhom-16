@@ -64,4 +64,13 @@
       $('status').textContent = 'Đang thu âm cuộc gọi trực tiếp...';
     });
   });
+  $('openTranscriptBtn')?.addEventListener('click', () => {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0]?.id) {
+        chrome.tabs.sendMessage(tabs[0].id, { type: 'S2T_OPEN_TRANSCRIPT' }, () => {
+          $('status').textContent = '✅ Đã mở cửa sổ Transcript Realtime trên tab hiện tại!';
+        });
+      }
+    });
+  });
 })();
