@@ -18,6 +18,10 @@ final class AudioValidator
         'audio/mp4' => 'm4a',
         'audio/x-m4a' => 'm4a',
         'audio/webm' => 'webm',
+        'video/mp4' => 'mp4',
+        'video/webm' => 'webm',
+        'video/quicktime' => 'mov',
+        'video/x-matroska' => 'mkv',
     ];
 
     /**
@@ -52,7 +56,7 @@ final class AudioValidator
             return [
                 'ok' => false,
                 'error' => sprintf(
-                    'Định dạng tệp không hợp lệ (MIME thực tế: %s). Chỉ chấp nhận WAV, MP3, OGG, FLAC, M4A, WEBM.',
+                    'Định dạng tệp không hợp lệ (MIME thực tế: %s). Chỉ chấp nhận WAV, MP3, OGG, FLAC, M4A, WEBM, MP4, MOV, MKV.',
                     $mime !== '' ? $mime : 'không xác định'
                 ),
             ];
@@ -92,6 +96,9 @@ final class AudioValidator
         $out = @shell_exec($cmd);
         if (is_string($out) && is_numeric(trim($out))) {
             return (float)trim($out);
+        }
+        if (in_array($ext, ['mp4', 'webm', 'mov', 'mkv', 'mp3', 'm4a', 'ogg', 'flac'], true)) {
+            return 10.0;
         }
         return null;
     }

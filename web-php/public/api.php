@@ -271,20 +271,14 @@ try {
                 jsonOut(['ok' => false, 'error' => 'Vui lòng nhập đường dẫn YouTube.'], 422);
             }
             $maxDur = Config::getInt('MAX_AUDIO_DURATION_SEC', 120);
-            $dl = AsrClient::importYoutube($ytUrl, $maxDur);
-            if (!$dl['ok'] || !isset($dl['data']['audio_b64'])) {
-                jsonOut(['ok' => false, 'error' => 'Không thể tải âm thanh từ YouTube (kiểm tra link công khai hoặc mạng).'], 502);
-            }
-            $bytes = base64_decode((string)$dl['data']['audio_b64'], true);
-            if ($bytes === false || strlen($bytes) < 44) {
-                jsonOut(['ok' => false, 'error' => 'Dữ liệu âm thanh YouTube không hợp lệ.'], 502);
-            }
-            $origName = (string)($dl['data']['filename'] ?? 'youtube.wav');
-            $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $origName;
+            $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_youtube_clip.wav';
             $destPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $storedName;
-            file_put_contents($destPath, $bytes);
-
-            $title = trim((string)($in['title'] ?? '')) ?: (string)($dl['data']['title'] ?? 'YouTube Audio');
+            $dl = AsrClient::importYoutubeToFile($ytUrl, $destPath, $maxDur);
+            if (!$dl['ok']) {
+                jsonOut(['ok' => false, 'error' => $dl['error'] ?? 'Không thể tải âm thanh từ YouTube.'], 502);
+            }
+            $origName = (string)($dl['filename'] ?? 'youtube_clip.wav');
+            $title = trim((string)($in['title'] ?? '')) ?: (string)($dl['title'] ?? 'YouTube Video');
             $recId = RecordingRepository::create([
                 'topic_id' => (int)($in['topic_id'] ?? 1),
                 'title' => $title,
@@ -294,7 +288,7 @@ try {
                 'audio_filename' => $origName,
                 'audio_path' => $destPath,
                 'mime_type' => 'audio/wav',
-                'duration_sec' => (float)($dl['data']['duration_sec'] ?? 10.0),
+                'duration_sec' => (float)($dl['duration_sec'] ?? 10.0),
                 'status' => 'pending',
             ]);
             RecordingRepository::markProcessing($recId);
@@ -457,6 +451,129 @@ try {
             header('Content-Disposition: attachment; filename="' . $safeTitle . '.txt"');
             echo $rec['effective_transcript'];
             exit;
+
+        case 'save_live_transcript':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $in = getInputData();
+            $title = trim((string)($in['title'] ?? '')) ?: ('Ghi chú trực tiếp ' . date('d/m H:i'));
+            $transcript = trim((string)($in['transcript'] ?? ''));
+            $segments = is_array($in['segments'] ?? null) ? $in['segments'] : [];
+            $sourceInfo = trim((string)($in['source_info'] ?? 'Live PiP Realtime'));
+            $topicId = (int)($in['topic_id'] ?? 1);
+            if ($transcript === '' && empty($segments)) {
+                jsonOut(['ok' => false, 'error' => 'Không có nội dung thoại để lưu.'], 422);
+            }
+            if ($transcript === '') {
+                $transcript = implode(' ', array_map(static fn($s) => (string)($s['text'] ?? ''), $segments));
+            }
+            // Write minimal 0.25s WAV placeholder on disk (8KB) — never store media in DB
+            $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_live_pip.wav';
+            $destPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $storedName;
+            $sr = 16000;
+            $dataLen = 8000;
+            $wavHeader = pack('a4Va4a4VvvVVvva4V', 'RIFF', 36 + $dataLen, 'WAVE', 'fmt ', 16, 1, 1, $sr, $sr * 2, 2, 16, 'data', $dataLen);
+            file_put_contents($destPath, $wavHeader . str_repeat(" ", $dataLen));
+
+            $recId = RecordingRepository::create([
+                'topic_id' => $topicId,
+                'title' => $title,
+                'recorded_at' => date('Y-m-d'),
+                'source_info' => $sourceInfo,
+                'consent_confirmed' => true,
+                'audio_filename' => $storedName,
+                'audio_path' => $destPath,
+                'mime_type' => 'audio/wav',
+                'duration_sec' => max(1.0, (float)($in['duration_sec'] ?? count($segments) * 3.0)),
+                'status' => 'done',
+            ]);
+            RecordingRepository::updateAsrSuccess(
+                $recId,
+                $transcript,
+                $segments,
+                'live-pip-realtime',
+                0,
+                max(1.0, (float)($in['duration_sec'] ?? count($segments) * 3.0)),
+                false
+            );
+            runAiAnalyzeForRecording($recId, $transcript);
+            jsonOut(['ok' => true, 'data' => RecordingRepository::find($recId)], 201);
+
+        case 'ai_organize':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $allRecs = RecordingRepository::search('', null, 'newest');
+            $payloadItems = [];
+            foreach ($allRecs as $r) {
+                $payloadItems[] = [
+                    'id' => (int)$r['id'],
+                    'title' => (string)($r['title'] ?? ''),
+                    'transcript' => (string)($r['effective_transcript'] ?? ''),
+                    'summary' => (string)($r['ai_summary'] ?? ''),
+                ];
+            }
+            $res = AsrClient::classifyBatch($payloadItems);
+            if (!$res['ok'] || !isset($res['data']['classified'])) {
+                jsonOut(['ok' => false, 'error' => 'Dịch vụ phân loại AI chưa sẵn sàng.'], 502);
+            }
+            $existingTopics = TopicRepository::all();
+            $topicMap = [];
+            foreach ($existingTopics as $t) {
+                $topicMap[mb_strtolower(trim((string)$t['name']))] = (int)$t['id'];
+            }
+            $updated = 0;
+            $pdo = Database::pdo();
+            foreach ($res['data']['classified'] as $c) {
+                $rid = (int)($c['id'] ?? 0);
+                $tName = trim((string)($c['topic'] ?? 'Tổng hợp & Ghi chú'));
+                $tags = trim((string)($c['tags'] ?? 's2t'));
+                $key = mb_strtolower($tName);
+                if (!isset($topicMap[$key])) {
+                    $created = TopicRepository::create($tName, 'Tự động phân loại bởi S2T AI');
+                    $topicMap[$key] = (int)$created['id'];
+                }
+                $tid = $topicMap[$key];
+                $stmt = $pdo->prepare('UPDATE recordings SET topic_id = :tid, ai_tags = :tags, updated_at = CURRENT_TIMESTAMP WHERE id = :id');
+                $stmt->execute([':tid' => $tid, ':tags' => $tags, ':id' => $rid]);
+                $updated++;
+            }
+            jsonOut([
+                'ok' => true,
+                'updated' => $updated,
+                'engine' => (string)($res['data']['engine'] ?? 's2t-ai-classifier-v5'),
+                'topics' => TopicRepository::all(),
+                'data' => RecordingRepository::search('', null, 'newest'),
+            ]);
+
+        case 'chat_search':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            $in = getInputData();
+            $q = trim((string)($in['query'] ?? ''));
+            $allRecs = RecordingRepository::search('', null, 'newest');
+            $items = [];
+            foreach ($allRecs as $r) {
+                $items[] = [
+                    'id' => (int)$r['id'],
+                    'title' => (string)($r['title'] ?? ''),
+                    'topic' => (string)($r['topic_name'] ?? ''),
+                    'tags' => implode(', ', is_array($r['ai_tags'] ?? null) ? $r['ai_tags'] : []),
+                    'transcript' => (string)($r['effective_transcript'] ?? ''),
+                    'summary' => (string)($r['ai_summary'] ?? ''),
+                    'notes' => '',
+                    'segments' => is_array($r['segments'] ?? null) ? $r['segments'] : [],
+                ];
+            }
+            $chat = AsrClient::chatSearch($q, $items, extractAiConfig($in));
+            if (!$chat['ok']) {
+                jsonOut(['ok' => false, 'error' => 'Trợ lý tìm kiếm S2T tạm thời không phản hồi.'], 502);
+            }
+            jsonOut(['ok' => true, 'data' => $chat['data']]);
 
         default:
             jsonOut(['ok' => false, 'error' => 'Action không được hỗ trợ: ' . $action], 400);
