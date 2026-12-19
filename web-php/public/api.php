@@ -1,0 +1,263 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../src/Config.php';
+require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/AudioValidator.php';
+require_once __DIR__ . '/../src/AsrClient.php';
+require_once __DIR__ . '/../src/TopicRepository.php';
+require_once __DIR__ . '/../src/RecordingRepository.php';
+
+header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, X-User-Role');
+
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(204);
+    exit;
+}
+
+function jsonOut(array $payload, int $status = 200): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function getInputData(): array
+{
+    $ct = $_SERVER['CONTENT_TYPE'] ?? '';
+    if (str_contains($ct, 'application/json')) {
+        $decoded = json_decode((string)file_get_contents('php://input'), true);
+        return is_array($decoded) ? $decoded : [];
+    }
+    return $_POST;
+}
+
+function currentRole(): string
+{
+    $role = $_SERVER['HTTP_X_USER_ROLE'] ?? $_POST['role'] ?? $_GET['role'] ?? Config::get('DEFAULT_USER_ROLE', 'editor');
+    return strtolower(trim((string)$role));
+}
+
+function requireWriteRole(): void
+{
+    $role = currentRole();
+    if (!in_array($role, ['admin', 'editor'], true)) {
+        jsonOut(['ok' => false, 'error' => 'Bạn không có quyền chỉnh sửa hoặc gỡ bản ghi (vai trò hiện tại: ' . $role . ').'], 403);
+    }
+}
+
+function formatSrtTime(float $sec): string
+{
+    $ms = (int)round(($sec - floor($sec)) * 1000);
+    $total = (int)floor($sec);
+    $h = intdiv($total, 3600);
+    $m = intdiv($total % 3600, 60);
+    $s = $total % 60;
+    return sprintf('%02d:%02d:%02d,%03d', $h, $m, $s, $ms);
+}
+
+$action = (string)($_GET['action'] ?? '');
+
+try {
+    switch ($action) {
+        case 'health':
+            $driver = Database::driver();
+            jsonOut([
+                'ok' => true,
+                'db' => $driver,
+                'asr_url' => Config::get('ASR_SERVICE_URL'),
+                'max_audio_duration_sec' => Config::getInt('MAX_AUDIO_DURATION_SEC', 120),
+            ]);
+
+        case 'topics':
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                requireWriteRole();
+                $in = getInputData();
+                $topic = TopicRepository::create((string)($in['name'] ?? ''), (string)($in['description'] ?? ''));
+                jsonOut(['ok' => true, 'data' => $topic], 201);
+            }
+            jsonOut(['ok' => true, 'data' => TopicRepository::all()]);
+
+        case 'recordings':
+        case 'search':
+            $q = (string)($_GET['q'] ?? '');
+            $topicId = isset($_GET['topic_id']) && $_GET['topic_id'] !== '' ? (int)$_GET['topic_id'] : null;
+            $items = RecordingRepository::search($q, $topicId);
+            jsonOut(['ok' => true, 'query' => $q, 'count' => count($items), 'data' => $items]);
+
+        case 'recording':
+            $id = (int)($_GET['id'] ?? 0);
+            $rec = RecordingRepository::find($id);
+            if (!$rec) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            jsonOut(['ok' => true, 'data' => $rec]);
+
+        case 'upload':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $consent = (string)($_POST['consent_confirmed'] ?? '');
+            if (!in_array(strtolower($consent), ['1', 'true', 'on', 'yes'], true)) {
+                jsonOut(['ok' => false, 'error' => 'Bắt buộc xác nhận có sự đồng ý của người nói trước khi tải lên.'], 422);
+            }
+            $title = trim((string)($_POST['title'] ?? ''));
+            $topicId = (int)($_POST['topic_id'] ?? 1);
+            $recordedAt = trim((string)($_POST['recorded_at'] ?? date('Y-m-d')));
+            $sourceInfo = trim((string)($_POST['source_info'] ?? 'Tự thu'));
+            $simulateError = isset($_POST['simulate_error']) ? trim((string)$_POST['simulate_error']) : null;
+
+            if ($title === '') {
+                jsonOut(['ok' => false, 'error' => 'Vui lòng nhập tên bản ghi.'], 422);
+            }
+            if (!isset($_FILES['audio'])) {
+                jsonOut(['ok' => false, 'error' => 'Vui lòng chọn tệp âm thanh.'], 422);
+            }
+
+            $val = AudioValidator::validate($_FILES['audio']);
+            if (!$val['ok']) {
+                jsonOut(['ok' => false, 'error' => $val['error']], 422);
+            }
+
+            $origName = basename((string)($_FILES['audio']['name'] ?? ('audio.' . $val['ext'])));
+            $safeBase = preg_replace('/[^A-Za-z0-9._-]/', '_', $origName) ?: ('audio.' . $val['ext']);
+            $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $safeBase;
+            $destPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $storedName;
+
+            if (!move_uploaded_file($_FILES['audio']['tmp_name'], $destPath)) {
+                if (!copy($_FILES['audio']['tmp_name'], $destPath)) {
+                    jsonOut(['ok' => false, 'error' => 'Không thể lưu tệp âm thanh vào thư mục storage/audio.'], 500);
+                }
+            }
+
+            $recId = RecordingRepository::create([
+                'topic_id' => $topicId,
+                'title' => $title,
+                'recorded_at' => $recordedAt,
+                'source_info' => $sourceInfo,
+                'consent_confirmed' => true,
+                'audio_filename' => $origName,
+                'audio_path' => $destPath,
+                'mime_type' => $val['mime'],
+                'duration_sec' => $val['duration_sec'],
+                'status' => 'pending',
+            ]);
+
+            RecordingRepository::markProcessing($recId);
+            $asr = AsrClient::transcribe($destPath, $origName, $recId, $simulateError);
+            if ($asr['ok']) {
+                RecordingRepository::updateAsrSuccess(
+                    $recId,
+                    (string)$asr['text'],
+                    (array)$asr['segments'],
+                    (string)$asr['model'],
+                    (int)$asr['latency_ms'],
+                    (float)$asr['duration_sec']
+                );
+            } else {
+                // Keep saved file and existing record so user can retry without duplicates
+                RecordingRepository::markError($recId, (string)$asr['error']);
+            }
+            $saved = RecordingRepository::find($recId);
+            jsonOut(['ok' => true, 'data' => $saved], 201);
+
+        case 'retry':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
+            $stmt = Database::pdo()->prepare('SELECT id, audio_path, audio_filename FROM recordings WHERE id = :id');
+            $stmt->execute([':id' => $id]);
+            $row = $stmt->fetch();
+            if (!$row) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            $in = getInputData();
+            $simulateError = isset($in['simulate_error']) ? trim((string)$in['simulate_error']) : null;
+
+            // Idempotent retry: update the SAME recording.id in-place (never insert a duplicate)
+            RecordingRepository::markProcessing($id);
+            $asr = AsrClient::transcribe((string)$row['audio_path'], (string)$row['audio_filename'], $id, $simulateError);
+            if ($asr['ok']) {
+                RecordingRepository::updateAsrSuccess(
+                    $id,
+                    (string)$asr['text'],
+                    (array)$asr['segments'],
+                    (string)$asr['model'],
+                    (int)$asr['latency_ms'],
+                    (float)$asr['duration_sec']
+                );
+            } else {
+                RecordingRepository::markError($id, (string)$asr['error']);
+            }
+            jsonOut(['ok' => true, 'data' => RecordingRepository::find($id)]);
+
+        case 'update_transcript':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $in = getInputData();
+            if (!array_key_exists('edited_transcript', $in)) {
+                jsonOut(['ok' => false, 'error' => 'Thiếu trường edited_transcript.'], 422);
+            }
+            $updated = RecordingRepository::updateTranscript($id, (string)$in['edited_transcript'], $in);
+            if (!$updated) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            jsonOut(['ok' => true, 'data' => $updated]);
+
+        case 'delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $deleted = RecordingRepository::delete($id);
+            if (!$deleted) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            jsonOut(['ok' => true, 'deleted_id' => $id]);
+
+        case 'export':
+            $id = (int)($_GET['id'] ?? 0);
+            $format = strtolower((string)($_GET['format'] ?? 'txt'));
+            $rec = RecordingRepository::find($id);
+            if (!$rec) {
+                http_response_code(404);
+                exit('Not found');
+            }
+            $safeTitle = preg_replace('/[^A-Za-z0-9_-]+/', '_', $rec['title']) ?: ('recording_' . $id);
+            if ($format === 'srt') {
+                header('Content-Type: application/x-subrip; charset=utf-8');
+                header('Content-Disposition: attachment; filename="' . $safeTitle . '.srt"');
+                $segs = $rec['segments'];
+                if (!$segs) {
+                    echo "1\n00:00:00,000 --> " . formatSrtTime(max(1.0, (float)$rec['duration_sec'])) . "\n" . $rec['effective_transcript'] . "\n";
+                } else {
+                    foreach ($segs as $idx => $s) {
+                        $n = $idx + 1;
+                        $st = formatSrtTime((float)($s['start'] ?? 0));
+                        $en = formatSrtTime((float)($s['end'] ?? 2));
+                        echo "{$n}\n{$st} --> {$en}\n" . trim((string)($s['text'] ?? '')) . "\n\n";
+                    }
+                }
+                exit;
+            }
+            header('Content-Type: text/plain; charset=utf-8');
+            header('Content-Disposition: attachment; filename="' . $safeTitle . '.txt"');
+            echo $rec['effective_transcript'];
+            exit;
+
+        default:
+            jsonOut(['ok' => false, 'error' => 'Action không được hỗ trợ: ' . $action], 400);
+    }
+} catch (Throwable $e) {
+    jsonOut(['ok' => false, 'error' => $e->getMessage()], 500);
+}
