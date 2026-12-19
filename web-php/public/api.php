@@ -7,6 +7,7 @@ require_once __DIR__ . '/../src/AudioValidator.php';
 require_once __DIR__ . '/../src/AsrClient.php';
 require_once __DIR__ . '/../src/TopicRepository.php';
 require_once __DIR__ . '/../src/RecordingRepository.php';
+require_once __DIR__ . '/../src/ScheduleRepository.php';
 
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -223,6 +224,53 @@ try {
                 RecordingRepository::markError($id, (string)$asr['error']);
             }
             jsonOut(['ok' => true, 'data' => RecordingRepository::find($id)]);
+
+        case 'translate':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            $id = (int)($_GET['id'] ?? 0);
+            $rec = RecordingRepository::find($id);
+            if (!$rec) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            $in = getInputData();
+            $target = strtolower(trim((string)($in['target_lang'] ?? 'en')));
+            if (!in_array($target, ['en', 'vi'], true)) {
+                $target = 'en';
+            }
+            $tr = AsrClient::translate((string)$rec['effective_transcript'], (array)$rec['segments'], $target);
+            if (!$tr['ok']) {
+                jsonOut(['ok' => false, 'error' => 'Dịch vụ dịch AI chưa phản hồi.'], 502);
+            }
+            jsonOut(['ok' => true, 'data' => $tr['data']]);
+
+        case 'schedules':
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                requireWriteRole();
+                $item = ScheduleRepository::create(getInputData());
+                jsonOut(['ok' => true, 'data' => $item], 201);
+            }
+            jsonOut(['ok' => true, 'data' => ScheduleRepository::all()]);
+
+        case 'schedule_status':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $in = getInputData();
+            ScheduleRepository::updateStatus($id, (string)($in['status'] ?? 'completed'));
+            jsonOut(['ok' => true]);
+
+        case 'schedule_delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            ScheduleRepository::delete($id);
+            jsonOut(['ok' => true, 'deleted_id' => $id]);
 
         case 'analyze':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

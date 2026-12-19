@@ -31,6 +31,12 @@ final class AsrClient
         return self::postJson($url, ['text' => $text, 'topics' => array_values($topicNames)], 20);
     }
 
+    public static function translate(string $text, array $segments, string $targetLang = 'en'): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/translate';
+        return self::postJson($url, ['text' => $text, 'segments' => $segments, 'target_lang' => $targetLang], 25);
+    }
+
     public static function semanticRank(string $query, array $documents): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/semantic-search';
