@@ -8,3 +8,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 graphify-out/
+web-php/public/app/
+web-frontend/node_modules/
+web-frontend/dist/
