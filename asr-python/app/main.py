@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+import base64
+import subprocess
 from pydantic import BaseModel
 
 from app.ai_providers import (
@@ -65,7 +68,7 @@ def _wav_duration(path: Path) -> float:
         return 0.0
 
 
-_DIALOGUE_FIXTURES = {"demo_vi_2speakers.wav": {"lang": "vi", "title": "Hội thoại Tiếng Việt 2 người nói — Báo cáo S2T", "duration_sec": 31.14, "segments": [{"start": 0.0, "end": 5.89, "speaker": "Người nói 1 (Giảng viên)", "text": "Chào An, nhóm mười sáu đã hoàn thiện hệ thống kho ghi âm S2T chưa?"}, {"start": 6.19, "end": 14.29, "speaker": "Người nói 2 (Sinh viên An)", "text": "Dạ thưa thầy, nhóm em đã tích hợp xong PHP, PostgreSQL và Python nhận dạng giọng nói ạ."}, {"start": 14.59, "end": 21.11, "speaker": "Người nói 1 (Giảng viên)", "text": "Tốt lắm, hệ thống có phân biệt được nhiều người nói và dịch sang tiếng Anh không?"}, {"start": 21.41, "end": 30.84, "speaker": "Người nói 2 (Sinh viên An)", "text": "Có ạ, S2T tự động tách người nói, dịch song ngữ, tóm tắt AI và hỗ trợ thu âm Google Meet, Discord."}], "voice_mode": "windows-sapi"}, "demo_en_2speakers.wav": {"lang": "en", "title": "English 2-Speaker Meeting — S2T Architecture Review", "duration_sec": 28.54, "segments": [{"start": 0.0, "end": 7.51, "speaker": "Speaker 1 (Alex)", "text": "Welcome to the S2T architecture review. How is our Vietnamese and English transcription performing?"}, {"start": 7.86, "end": 14.34, "speaker": "Speaker 2 (Maya)", "text": "It runs smoothly on CPU using faster-whisper and supports free Gemini and Groq cloud APIs."}, {"start": 14.69, "end": 20.64, "speaker": "Speaker 1 (Alex)", "text": "Awesome! Can teammates capture calls directly from Google Meet and Discord?"}, {"start": 20.99, "end": 28.19, "speaker": "Speaker 2 (Maya)", "text": "Yes, our browser extension captures call audio, diarizes both speakers, and saves transcripts automatically."}], "voice_mode": "edge-tts-neural"}}
+_DIALOGUE_FIXTURES = {"demo_vi_2speakers.wav": {"lang": "vi", "title": "Hội thoại Tiếng Việt 2 người nói — Báo cáo S2T", "duration_sec": 31.14, "segments": [{"start": 0.0, "end": 5.89, "speaker": "Người nói 1 (Giảng viên)", "text": "Chào An, nhóm mười sáu đã hoàn thiện hệ thống kho ghi âm S2T chưa?"}, {"start": 6.19, "end": 14.29, "speaker": "Người nói 2 (Sinh viên An)", "text": "Dạ thưa thầy, nhóm em đã tích hợp xong PHP, PostgreSQL và Python nhận dạng giọng nói ạ."}, {"start": 14.59, "end": 21.11, "speaker": "Người nói 1 (Giảng viên)", "text": "Tốt lắm, hệ thống có phân biệt được nhiều người nói và dịch sang tiếng Anh không?"}, {"start": 21.41, "end": 30.84, "speaker": "Người nói 2 (Sinh viên An)", "text": "Có ạ, S2T tự động tách người nói, dịch song ngữ, tóm tắt AI và hỗ trợ thu âm Google Meet, Discord."}], "voice_mode": "windows-sapi"}, "demo_en_2speakers.wav": {"lang": "en", "title": "English 2-Speaker Meeting — S2T Architecture Review", "duration_sec": 28.54, "segments": [{"start": 0.0, "end": 7.51, "speaker": "Speaker 1 (Alex)", "text": "Welcome to the S2T architecture review. How is our Vietnamese and English transcription performing?"}, {"start": 7.86, "end": 14.34, "speaker": "Speaker 2 (Maya)", "text": "It runs smoothly on CPU using faster-whisper and supports free Gemini and Groq cloud APIs."}, {"start": 14.69, "end": 20.64, "speaker": "Speaker 1 (Alex)", "text": "Awesome! Can teammates capture calls directly from Google Meet and Discord?"}, {"start": 20.99, "end": 28.19, "speaker": "Speaker 2 (Maya)", "text": "Yes, our browser extension captures call audio, diarizes both speakers, and saves transcripts automatically."}], "voice_mode": "edge-tts-neural"}, "demo_ielts_speaking.wav": {"lang": "en", "title": "IELTS Speaking Part 3 — AI & Education (Band 8.0 Sample)", "duration_sec": 30.89, "segments": [{"start": 0.0, "end": 5.06, "speaker": "Examiner", "text": "Do you think artificial intelligence will replace human teachers in the near future?"}, {"start": 5.36, "end": 16.5, "speaker": "Candidate", "text": "Not entirely. While AI tools like speech recognition and instant translation make learning far more accessible, human teachers provide empathy and mentorship."}, {"start": 16.8, "end": 22.2, "speaker": "Examiner", "text": "How can students use voice transcription tools responsibly for academic study?"}, {"start": 22.5, "end": 30.59, "speaker": "Candidate", "text": "They should record lectures with consent, review key highlights, and write their own analytical notes rather than copying blindly."}], "voice_mode": "edge-tts-neural"}, "demo_real_meeting_vi.wav": {"lang": "vi", "title": "Cuộc họp thực tế — Sprint Review & Kế hoạch bảo vệ Nhóm 16", "duration_sec": 30.39, "segments": [{"start": 0.0, "end": 6.59, "speaker": "Trưởng nhóm (Việt Anh)", "text": "Chào Đạt và Vũ, hôm nay mình tổng kết tiến độ S2T trước buổi bảo vệ nhé."}, {"start": 6.89, "end": 15.36, "speaker": "Tấn Đạt (Backend)", "text": "Phần PostgreSQL, API lịch hẹn và dịch song ngữ đã qua toàn bộ bài kiểm thử tự động rồi."}, {"start": 15.66, "end": 23.0, "speaker": "Tuấn Vũ (Frontend)", "text": "Giao diện S2T, nút làm rõ giọng nói và Extension Google Meet cũng đã chạy mượt trên Docker."}, {"start": 23.3, "end": 30.09, "speaker": "Trưởng nhóm (Việt Anh)", "text": "Tuyệt vời, mọi người nhớ ghi chú lại các mốc quan trọng để demo trực tiếp cho giảng viên."}], "voice_mode": "windows-sapi"}, "demo_noisy_wind_fan.wav": {"lang": "en", "title": "Mẫu có tiếng ồn, gió & quạt mạnh (Test nút Enhance giọng nói)", "duration_sec": 11.83, "segments": [{"start": 0.0, "end": 5.5, "speaker": "Speaker 1 (Outdoor Wind)", "text": "Testing S2T speech enhancement with strong background fan hum and outdoor wind noise."}, {"start": 5.8, "end": 11.53, "speaker": "Speaker 2 (Studio Fan)", "text": "Click the Enhance Voice button above to strip the fan rumble and make our voices crystal clear."}], "voice_mode": "edge-tts-neural"}}
 
 
 def _mock_transcribe(filename: str, duration: float) -> dict:
@@ -223,4 +226,76 @@ class TranslateRequest(BaseModel):
 @app.post("/translate")
 def translate(req: TranslateRequest) -> dict:
     return translate_text(req.text, req.segments, req.target_lang, req.source_lang)
+
+
+@app.post("/enhance")
+async def enhance_audio(file: UploadFile = File(...)) -> Response:
+    """Enhance speech clarity: remove wind rumble (highpass 120Hz), fan noise (afftdn), compress & normalize (loudnorm)."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload")
+    suffix = Path(file.filename or "audio.wav").suffix or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as src:
+        src.write(raw)
+        src_path = Path(src.name)
+    out_path = src_path.with_suffix(".enhanced.wav")
+    try:
+        # 1) Try MVSEP free API if configured
+        denoised_path, applied, _ = mvsep_denoise_if_configured(src_path)
+        target_in = denoised_path if applied else src_path
+        # 2) Apply studio CPU-only FFmpeg vocal enhancement chain
+        af_chain = "highpass=f=120,lowpass=f=7600,afftdn=nr=18:nf=-25:tn=1,acompressor=threshold=-20dB:ratio=3.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11"
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-i", str(target_in), "-ar", "16000", "-ac", "1", "-af", af_chain, str(out_path)],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        if r.returncode != 0 or not out_path.exists():
+            raise HTTPException(status_code=500, detail=f"FFmpeg enhance failed: {r.stderr[-200:]}")
+        return Response(content=out_path.read_bytes(), media_type="audio/wav", headers={"X-Enhance-Engine": "mvsep+ffmpeg" if applied else "ffmpeg-afftdn-loudnorm"})
+    finally:
+        src_path.unlink(missing_ok=True)
+        out_path.unlink(missing_ok=True)
+
+
+class YouTubeImportRequest(BaseModel):
+    url: str
+    max_duration: int = 120
+
+
+@app.post("/import-youtube")
+def import_youtube(req: YouTubeImportRequest) -> dict:
+    """Download audio from a YouTube URL (clipped to max_duration seconds) using yt-dlp + ffmpeg."""
+    url = (req.url or "").strip()
+    if not (url.startswith("https://www.youtube.com/") or url.startswith("https://youtube.com/") or url.startswith("https://youtu.be/") or url.startswith("https://m.youtube.com/")):
+        raise HTTPException(status_code=422, detail="Vui lòng nhập đường dẫn YouTube hợp lệ (https://www.youtube.com/... hoặc https://youtu.be/...).")
+    max_dur = max(10, min(120, int(req.max_duration or 120)))
+    with tempfile.TemporaryDirectory() as td:
+        out_tpl = str(Path(td) / "yt_audio.%(ext)s")
+        # Fetch title first
+        info_r = subprocess.run(["yt-dlp", "--no-playlist", "--print", "%(title)s", url], capture_output=True, text=True, timeout=25)
+        title = (info_r.stdout.strip().splitlines()[0] if info_r.stdout.strip() else "YouTube Audio")[:180]
+        dl = subprocess.run(
+            [
+                "yt-dlp", "--no-playlist", "-x", "--audio-format", "wav",
+                "--download-sections", f"*0-{max_dur}",
+                "--postprocessor-args", "ffmpeg:-ar 16000 -ac 1",
+                "-o", out_tpl, url,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        wavs = list(Path(td).glob("*.wav"))
+        if dl.returncode != 0 or not wavs:
+            raise HTTPException(status_code=502, detail=f"Không thể tải âm thanh từ YouTube: {(dl.stderr or dl.stdout)[-240:]}")
+        wav_path = wavs[0]
+        dur = _wav_duration(wav_path)
+        return {
+            "title": title,
+            "filename": "youtube_" + _re.sub(r"[^A-Za-z0-9_-]+", "_", title)[:40] + ".wav",
+            "duration_sec": dur,
+            "audio_b64": base64.b64encode(wav_path.read_bytes()).decode("ascii"),
+        }
 

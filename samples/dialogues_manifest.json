@@ -62,5 +62,89 @@
       }
     ],
     "voice_mode": "edge-tts-neural"
+  },
+  "demo_ielts_speaking.wav": {
+    "lang": "en",
+    "title": "IELTS Speaking Part 3 — AI & Education (Band 8.0 Sample)",
+    "duration_sec": 30.89,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.06,
+        "speaker": "Examiner",
+        "text": "Do you think artificial intelligence will replace human teachers in the near future?"
+      },
+      {
+        "start": 5.36,
+        "end": 16.5,
+        "speaker": "Candidate",
+        "text": "Not entirely. While AI tools like speech recognition and instant translation make learning far more accessible, human teachers provide empathy and mentorship."
+      },
+      {
+        "start": 16.8,
+        "end": 22.2,
+        "speaker": "Examiner",
+        "text": "How can students use voice transcription tools responsibly for academic study?"
+      },
+      {
+        "start": 22.5,
+        "end": 30.59,
+        "speaker": "Candidate",
+        "text": "They should record lectures with consent, review key highlights, and write their own analytical notes rather than copying blindly."
+      }
+    ],
+    "voice_mode": "edge-tts-neural"
+  },
+  "demo_real_meeting_vi.wav": {
+    "lang": "vi",
+    "title": "Cuộc họp thực tế — Sprint Review & Kế hoạch bảo vệ Nhóm 16",
+    "duration_sec": 30.39,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 6.59,
+        "speaker": "Trưởng nhóm (Việt Anh)",
+        "text": "Chào Đạt và Vũ, hôm nay mình tổng kết tiến độ S2T trước buổi bảo vệ nhé."
+      },
+      {
+        "start": 6.89,
+        "end": 15.36,
+        "speaker": "Tấn Đạt (Backend)",
+        "text": "Phần PostgreSQL, API lịch hẹn và dịch song ngữ đã qua toàn bộ bài kiểm thử tự động rồi."
+      },
+      {
+        "start": 15.66,
+        "end": 23.0,
+        "speaker": "Tuấn Vũ (Frontend)",
+        "text": "Giao diện S2T, nút làm rõ giọng nói và Extension Google Meet cũng đã chạy mượt trên Docker."
+      },
+      {
+        "start": 23.3,
+        "end": 30.09,
+        "speaker": "Trưởng nhóm (Việt Anh)",
+        "text": "Tuyệt vời, mọi người nhớ ghi chú lại các mốc quan trọng để demo trực tiếp cho giảng viên."
+      }
+    ],
+    "voice_mode": "windows-sapi"
+  },
+  "demo_noisy_wind_fan.wav": {
+    "lang": "en",
+    "title": "Mẫu có tiếng ồn, gió & quạt mạnh (Test nút Enhance giọng nói)",
+    "duration_sec": 11.83,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.5,
+        "speaker": "Speaker 1 (Outdoor Wind)",
+        "text": "Testing S2T speech enhancement with strong background fan hum and outdoor wind noise."
+      },
+      {
+        "start": 5.8,
+        "end": 11.53,
+        "speaker": "Speaker 2 (Studio Fan)",
+        "text": "Click the Enhance Voice button above to strip the fan rumble and make our voices crystal clear."
+      }
+    ],
+    "voice_mode": "edge-tts-neural"
   }
 }
