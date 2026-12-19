@@ -240,33 +240,207 @@ def translate(req: TranslateRequest) -> dict:
 
 @app.post("/enhance")
 async def enhance_audio(file: UploadFile = File(...)) -> Response:
-    """Enhance speech clarity: remove wind rumble (highpass 120Hz), fan noise (afftdn), compress & normalize (loudnorm)."""
+    """Neural AI Speech Enhancement: DeepFilterNet3 (48kHz full-band) + FFmpeg highpass/loudnorm, with afftdn fallback."""
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio upload")
     suffix = Path(file.filename or "audio.wav").suffix or ".wav"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as src:
-        src.write(raw)
-        src_path = Path(src.name)
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as src_f:
+        src_f.write(raw)
+        src_path = Path(src_f.name)
+    in48_path = src_path.with_suffix(".48k.wav")
+    df_out_dir = Path(tempfile.mkdtemp(prefix="s2t_df3_"))
     out_path = src_path.with_suffix(".enhanced.wav")
+    engine = "ffmpeg-afftdn-loudnorm"
     try:
         # 1) Try MVSEP free API if configured
         denoised_path, applied, _ = mvsep_denoise_if_configured(src_path)
         target_in = denoised_path if applied else src_path
-        # 2) Apply studio CPU-only FFmpeg vocal enhancement chain
-        af_chain = "highpass=f=120,lowpass=f=7600,afftdn=nr=18:nf=-25:tn=1,acompressor=threshold=-20dB:ratio=3.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11"
-        r = subprocess.run(
-            ["ffmpeg", "-y", "-i", str(target_in), "-ar", "16000", "-ac", "1", "-af", af_chain, str(out_path)],
-            capture_output=True,
-            text=True,
-            timeout=45,
-        )
-        if r.returncode != 0 or not out_path.exists():
-            raise HTTPException(status_code=500, detail=f"FFmpeg enhance failed: {r.stderr[-200:]}")
-        return Response(content=out_path.read_bytes(), media_type="audio/wav", headers={"X-Enhance-Engine": "mvsep+ffmpeg" if applied else "ffmpeg-afftdn-loudnorm"})
+
+        # 2) Primary Neural AI Enhancer: DeepFilterNet3 (48kHz full-band static Rust binary, CPU-only)
+        df_bin = Path("/usr/local/bin/deep-filter")
+        df_success = False
+        if df_bin.exists():
+            r48 = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(target_in), "-ar", "48000", "-ac", "1", str(in48_path)],
+                capture_output=True, text=True, timeout=45,
+            )
+            if r48.returncode == 0 and in48_path.exists():
+                rdf = subprocess.run(
+                    [str(df_bin), str(in48_path), "-o", str(df_out_dir)],
+                    capture_output=True, text=True, timeout=90,
+                )
+                df_wav = df_out_dir / in48_path.name
+                if rdf.returncode == 0 and df_wav.exists() and df_wav.stat().st_size > 1000:
+                    r_norm = subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-i", str(df_wav),
+                            "-ar", "16000", "-ac", "1",
+                            "-af", "highpass=f=85,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11",
+                            str(out_path),
+                        ],
+                        capture_output=True, text=True, timeout=45,
+                    )
+                    if r_norm.returncode == 0 and out_path.exists():
+                        df_success = True
+                        engine = "mvsep+deepfilternet3+loudnorm" if applied else "deepfilternet3+loudnorm"
+
+        # 3) Fallback to FFmpeg studio vocal chain if DeepFilterNet3 unavailable
+        if not df_success:
+            af_chain = "highpass=f=120,lowpass=f=7600,afftdn=nr=18:nf=-25:tn=1,acompressor=threshold=-20dB:ratio=3.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11"
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(target_in), "-ar", "16000", "-ac", "1", "-af", af_chain, str(out_path)],
+                capture_output=True, text=True, timeout=45,
+            )
+            if r.returncode != 0 or not out_path.exists():
+                raise HTTPException(status_code=500, detail=f"Enhance failed: {r.stderr[-200:]}")
+            engine = "mvsep+ffmpeg" if applied else "ffmpeg-afftdn-loudnorm"
+
+        return Response(content=out_path.read_bytes(), media_type="audio/wav", headers={"X-Enhance-Engine": engine})
     finally:
         src_path.unlink(missing_ok=True)
+        in48_path.unlink(missing_ok=True)
         out_path.unlink(missing_ok=True)
+        import shutil as _shutil
+        _shutil.rmtree(df_out_dir, ignore_errors=True)
+
+
+class YouTubeImportRequest(BaseModel):
+    url: str
+    max_duration: int = 120
+
+
+@app.post("/import-youtube")
+def import_youtube(req: YouTubeImportRequest) -> Response:
+    """Download audio from a YouTube URL (clipped to max_duration seconds) and stream raw binary WAV (zero base64 overhead)."""
+    url = (req.url or "").strip()
+    if not (url.startswith("https://www.youtube.com/") or url.startswith("https://youtube.com/") or url.startswith("https://youtu.be/") or url.startswith("https://m.youtube.com/")):
+        raise HTTPException(status_code=422, detail="Vui lòng nhập đường dẫn YouTube hợp lệ (https://youtube.com/... hoặc https://youtu.be/...)")
+    tmp_dir = Path(tempfile.mkdtemp(prefix="s2t_yt_"))
+    try:
+        title_proc = subprocess.run(
+            ["yt-dlp", "--no-playlist", "--get-title", url],
+            capture_output=True, text=True, timeout=20,
+        )
+        yt_title = (title_proc.stdout.strip().splitlines()[0] if title_proc.stdout.strip() else "YouTube Audio")[:140]
+        raw_tpl = str(tmp_dir / "yt_raw.%(ext)s")
+        dl = subprocess.run(
+            ["yt-dlp", "--no-playlist", "-f", "bestaudio/best", "-o", raw_tpl, url],
+            capture_output=True, text=True, timeout=60,
+        )
+        raw_files = list(tmp_dir.glob("yt_raw.*"))
+        if dl.returncode != 0 or not raw_files:
+            raise HTTPException(status_code=502, detail=f"yt-dlp download failed: {dl.stderr[-200:]}")
+        out_wav = tmp_dir / "youtube_clip.wav"
+        ff = subprocess.run(
+            ["ffmpeg", "-y", "-i", str(raw_files[0]), "-t", str(max(10, min(req.max_duration, 180))), "-ar", "16000", "-ac", "1", str(out_wav)],
+            capture_output=True, text=True, timeout=45,
+        )
+        if ff.returncode != 0 or not out_wav.exists():
+            raise HTTPException(status_code=500, detail=f"FFmpeg convert failed: {ff.stderr[-200:]}")
+        dur = 0.0
+        try:
+            with wave.open(str(out_wav), "rb") as w:
+                dur = round(w.getnframes() / float(w.getframerate() or 16000), 2)
+        except Exception:
+            dur = 10.0
+        from urllib.parse import quote as _url_quote
+        return Response(
+            content=out_wav.read_bytes(),
+            media_type="audio/wav",
+            headers={
+                "X-Media-Title": _url_quote(yt_title, safe=""),
+                "X-Media-Duration": str(dur),
+                "X-Media-Filename": "youtube_clip.wav",
+                "X-Youtube-Id": _extract_youtube_id(url),
+            },
+        )
+    finally:
+        import shutil as _shutil
+        _shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+class TranslateRequest(BaseModel):
+    text: str
+    segments: list[dict[str, Any]] = []
+    target_lang: str = "en"
+    source_lang: str = "auto"
+    provider: str = "auto"
+    api_key: str = ""
+    ollama_url: str = ""
+    ollama_model: str = "qwen2.5:1.5b"
+
+
+@app.post("/translate")
+def translate(req: TranslateRequest) -> dict:
+    return translate_with_config(req.text, req.segments, req.target_lang, req.source_lang, req.provider, req.api_key, req.ollama_url, req.ollama_model)
+
+
+@app.post("/enhance")
+async def enhance_audio(file: UploadFile = File(...)) -> Response:
+    """Neural AI Speech Enhancement: DeepFilterNet3 (48kHz full-band) + FFmpeg highpass/loudnorm, with afftdn fallback."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload")
+    suffix = Path(file.filename or "audio.wav").suffix or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as src_f:
+        src_f.write(raw)
+        src_path = Path(src_f.name)
+    in48_path = src_path.with_suffix(".48k.wav")
+    df_out_dir = Path(tempfile.mkdtemp(prefix="s2t_df3_"))
+    out_path = src_path.with_suffix(".enhanced.wav")
+    engine = "ffmpeg-afftdn-loudnorm"
+    try:
+        # 1) Try MVSEP free API if configured
+        denoised_path, applied, _ = mvsep_denoise_if_configured(src_path)
+        target_in = denoised_path if applied else src_path
+
+        # 2) Primary Neural AI Enhancer: DeepFilterNet3 (48kHz full-band static Rust binary, CPU-only)
+        df_bin = Path("/usr/local/bin/deep-filter")
+        df_success = False
+        if df_bin.exists():
+            r48 = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(target_in), "-ar", "48000", "-ac", "1", str(in48_path)],
+                capture_output=True, text=True, timeout=45,
+            )
+            if r48.returncode == 0 and in48_path.exists():
+                rdf = subprocess.run(
+                    [str(df_bin), str(in48_path), "-o", str(df_out_dir)],
+                    capture_output=True, text=True, timeout=90,
+                )
+                df_wav = df_out_dir / in48_path.name
+                if rdf.returncode == 0 and df_wav.exists() and df_wav.stat().st_size > 1000:
+                    r_norm = subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-i", str(df_wav),
+                            "-ar", "16000", "-ac", "1",
+                            "-af", "highpass=f=85,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11",
+                            str(out_path),
+                        ],
+                        capture_output=True, text=True, timeout=45,
+                    )
+                    if r_norm.returncode == 0 and out_path.exists():
+                        df_success = True
+                        engine = "mvsep+deepfilternet3+loudnorm" if applied else "deepfilternet3+loudnorm"
+
+        # 3) Fallback to FFmpeg studio vocal chain if DeepFilterNet3 unavailable
+        if not df_success:
+            af_chain = "highpass=f=120,lowpass=f=7600,afftdn=nr=18:nf=-25:tn=1,acompressor=threshold=-20dB:ratio=3.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11"
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(target_in), "-ar", "16000", "-ac", "1", "-af", af_chain, str(out_path)],
+                capture_output=True, text=True, timeout=45,
+            )
+            if r.returncode != 0 or not out_path.exists():
+                raise HTTPException(status_code=500, detail=f"Enhance failed: {r.stderr[-200:]}")
+            engine = "mvsep+ffmpeg" if applied else "ffmpeg-afftdn-loudnorm"
+
+        return Response(content=out_path.read_bytes(), media_type="audio/wav", headers={"X-Enhance-Engine": engine})
+    finally:
+        src_path.unlink(missing_ok=True)
+        in48_path.unlink(missing_ok=True)
+        out_path.unlink(missing_ok=True)
+        import shutil as _shutil
+        _shutil.rmtree(df_out_dir, ignore_errors=True)
 
 
 class YouTubeImportRequest(BaseModel):
@@ -309,3 +483,214 @@ def import_youtube(req: YouTubeImportRequest) -> dict:
             "audio_b64": base64.b64encode(wav_path.read_bytes()).decode("ascii"),
         }
 
+
+
+import re as _re
+import unicodedata as _unicodedata
+
+
+def _extract_youtube_id(url: str) -> str:
+    m = _re.search(r"(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})", url or "")
+    return m.group(1) if m else ""
+
+
+def _strip_accents(s: str) -> str:
+    s = (s or "").lower().replace("đ", "d")
+    return "".join(c for c in _unicodedata.normalize("NFD", s) if _unicodedata.category(c) != "Mn")
+
+
+class ChatSearchItem(BaseModel):
+    id: int
+    title: str = ""
+    topic: str = ""
+    tags: str = ""
+    transcript: str = ""
+    summary: str = ""
+    notes: str = ""
+    segments: list = []
+
+
+class ChatSearchRequest(BaseModel):
+    query: str
+    items: list[ChatSearchItem] = []
+    provider: str = "auto"
+    api_key: str = ""
+    ollama_url: str = ""
+    ollama_model: str = ""
+
+
+OFF_TOPIC_PATTERNS = [
+    r"\b(thoi tiet|weather|gia vang|chung khoan|bitcoin|crypto|bong da|xo so|ket qua xo so)\b",
+    r"\b(nau an|cong thuc|du lich|dat ve|mua hang|shopee|tiktok|facebook)\b",
+    r"\b(viet code|python code|java code|giai toan|phuong trinh|lich su the gioi|tong thong|chinh tri)\b",
+    r"\b(who is the president|capital of|recipe for|stock price|write a poem|tell me a joke)\b",
+]
+
+S2T_DOMAIN_HINTS = [
+    "s2t", "ghi am", "ban ghi", "file", "tep", "video", "audio", "youtube", "transcript",
+    "loi chep", "noi dung", "doan hoi thoai", "cau noi", "nguoi noi", "tim", "nho",
+    "tom tat", "dich", "loc on", "enhance", "pip", "cua so noi", "extension", "lich",
+    "ghi chu", "note", "phan loai", "sap xep", "upload", "tai len", "cuoc hop", "ielts",
+    "metro", "gio", "quat", "ca phe", "cafe", "trieu dai", "motivation", "theory",
+]
+
+
+@app.post("/chat-search")
+def chat_search(req: ChatSearchRequest) -> dict:
+    """Guarded S2T Memory Chatbot: finds recordings by remembered dialogue/phrases and strictly refuses off-topic queries."""
+    q = (req.query or "").strip()
+    if not q:
+        return {
+            "in_scope": True,
+            "answer": "Xin chào! Tôi là **Trợ lý S2T**. Hãy nhập một câu nói, từ khóa hoặc nội dung bạn nhớ mơ hồ trong đoạn ghi âm/video, tôi sẽ tìm giúp bạn đúng file và mốc thời gian!",
+            "matches": [],
+        }
+
+    q_norm = _strip_accents(q)
+    q_tokens = [t for t in _re.findall(r"[a-z0-9]+", q_norm) if len(t) >= 2]
+    is_explicit_off_topic = any(_re.search(pat, q_norm) for pat in OFF_TOPIC_PATTERNS)
+    mentions_app = any(k in q_norm for k in ["s2t", "ghi am", "ban ghi", "file", "transcript", "loi chep", "video", "audio"])
+    if is_explicit_off_topic and not mentions_app:
+        return {
+            "in_scope": False,
+            "answer": "⛔ Xin lỗi, tôi là **Trợ lý chuyên biệt của ứng dụng S2T**. Tôi **chỉ hỗ trợ tìm kiếm bản ghi/video theo trí nhớ nội dung thoại và giải đáp các tính năng trong S2T** (lọc ồn DeepFilterNet3, chép lời, dịch, tóm tắt, cửa sổ nổi PiP, Extension). Tôi không trả lời các câu hỏi ngoài phạm vi ứng dụng.",
+            "matches": [],
+        }
+
+    # Score every recording & segment against the query
+    scored = []
+    for item in req.items:
+        hay_title = _strip_accents(item.title)
+        hay_full = _strip_accents(f"{item.title} {item.topic} {item.tags} {item.transcript} {item.summary} {item.notes}")
+        score = 0.0
+        best_seg = None
+        best_seg_score = 0.0
+
+        if q_norm in hay_full:
+            score += 12.0
+        if q_norm in hay_title:
+            score += 6.0
+
+        for tok in q_tokens:
+            if tok in hay_full:
+                score += 2.2
+            if tok in hay_title:
+                score += 1.5
+
+        for seg in (item.segments or []):
+            stxt = str(seg.get("text", "") if isinstance(seg, dict) else "")
+            snorm = _strip_accents(stxt)
+            s_sc = 0.0
+            if q_norm in snorm:
+                s_sc += 10.0
+            for tok in q_tokens:
+                if tok in snorm:
+                    s_sc += 2.5
+            if s_sc > best_seg_score:
+                best_seg_score = s_sc
+                best_seg = seg
+
+        total = score + best_seg_score
+        if total >= 2.2:
+            snippet = ""
+            start_sec = 0.0
+            speaker = ""
+            if best_seg and isinstance(best_seg, dict):
+                snippet = str(best_seg.get("text", ""))[:180]
+                start_sec = float(best_seg.get("start", 0.0) or 0.0)
+                speaker = str(best_seg.get("speaker", ""))
+            else:
+                snippet = (item.transcript or item.summary or "")[:180]
+            scored.append({
+                "id": item.id,
+                "title": item.title,
+                "topic": item.topic,
+                "score": round(total, 2),
+                "start": round(start_sec, 1),
+                "speaker": speaker,
+                "snippet": snippet,
+            })
+
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    top_matches = scored[:5]
+
+    # Strict domain guardrail: if no recordings matched AND query looks off-topic (or lacks S2T domain hints)
+    is_explicit_off_topic = any(_re.search(pat, q_norm) for pat in OFF_TOPIC_PATTERNS)
+    has_s2t_hint = any(h in q_norm for h in S2T_DOMAIN_HINTS)
+
+    if is_explicit_off_topic and not top_matches:
+        return {
+            "in_scope": False,
+            "answer": "⛔ Xin lỗi, tôi là **Trợ lý chuyên biệt của ứng dụng S2T**. Tôi **chỉ hỗ trợ tìm kiếm bản ghi/video theo trí nhớ nội dung thoại và giải đáp các tính năng trong S2T** (lọc ồn DeepFilterNet3, chép lời, dịch, tóm tắt, cửa sổ nổi PiP, Extension). Tôi không trả lời các câu hỏi ngoài phạm vi ứng dụng.",
+            "matches": [],
+        }
+
+    if not top_matches and not has_s2t_hint:
+        return {
+            "in_scope": False,
+            "answer": "⛔ Không tìm thấy đoạn thoại nào khớp trong kho S2T và câu hỏi có vẻ nằm ngoài phạm vi ứng dụng **S2T**. Vui lòng nhập **từ khóa hoặc đoạn thoại bạn nhớ trong các bản ghi/video đã lưu**, hoặc hỏi về tính năng của S2T nhé!",
+            "matches": [],
+        }
+
+    if top_matches:
+        lines = [f"🔍 Tôi tìm thấy **{len(top_matches)} bản ghi** khớp với nội dung thoại bạn nhớ:"]
+        for idx, m in enumerate(top_matches, 1):
+            ts = f"{int(m['start'] // 60):02d}:{int(m['start'] % 60):02d}"
+            spk = f" ({m['speaker']})" if m["speaker"] else ""
+            lines.append(f"{idx}. **{m['title']}** — mốc `{ts}`{spk}: “{m['snippet']}”")
+        lines.append("\n👉 Bấm trực tiếp vào thẻ kết quả bên dưới để mở và nhảy ngay tới đoạn thoại đó!")
+        return {"in_scope": True, "answer": "\n".join(lines), "matches": top_matches}
+
+    return {
+        "in_scope": True,
+        "answer": "💡 Trong **S2T**, bạn có thể tải file audio/video hoặc dán link YouTube, bấm **Làm rõ giọng (DeepFilterNet3)**, mở **Cửa sổ nổi PiP** khi họp/xem phim, dùng **Extension** để tự nhận nguồn `m3u8`/audio, hoặc nhập 2–3 từ bạn nhớ trong đoạn thoại để tôi tìm giúp bản ghi tương ứng!",
+        "matches": [],
+    }
+
+
+class ClassifyItem(BaseModel):
+    id: int
+    title: str = ""
+    transcript: str = ""
+    summary: str = ""
+
+
+class ClassifyBatchRequest(BaseModel):
+    items: list[ClassifyItem] = []
+
+
+TOPIC_RULES = [
+    ("Cuộc họp & Công việc", ["hop", "meeting", "du an", "project", "bao cao", "deadline", "sprint", "nhom", "team", "ke hoach", "architecture", "review", "discord", "google meet"]),
+    ("Học thuật & IELTS", ["ielts", "hoc", "sinh vien", "giang vien", "bai giang", "theory", "theories", "lich su", "trieu dai", "education", "research", "khoa hoc", "trung hoa"]),
+    ("Kiểm thử Lọc ồn & Âm thanh", ["gio", "wind", "quat", "fan", "on", "noise", "noisy", "cafe", "ca phe", "headset", "enhance", "deepfilternet"]),
+    ("Video & YouTube", ["youtube", "youtu.be", "video", "phim", "movie", "clip", "stream", "m3u8"]),
+    ("Giao thông & Đời sống", ["metro", "tau", "thong bao", "catalunya", "du lich", "thoi su", "tin tuc"]),
+]
+
+
+@app.post("/classify-batch")
+def classify_batch(req: ClassifyBatchRequest) -> dict:
+    """AI Auto-Classifier & Organizer: assigns consistent Vietnamese topic, smart tags, and priority sort score."""
+    results = []
+    for item in req.items:
+        norm = _strip_accents(f"{item.title} {item.transcript} {item.summary}")
+        best_topic = "Tổng hợp & Ghi chú"
+        best_hits = 0
+        matched_tags = []
+        for topic_name, kws in TOPIC_RULES:
+            hits = [k for k in kws if k in norm]
+            if len(hits) > best_hits:
+                best_hits = len(hits)
+                best_topic = topic_name
+                matched_tags = hits[:4]
+        if "real" in norm or "nguoi that" in norm or "fleurs" in norm or "dns" in norm:
+            matched_tags.append("giong-that")
+        if not matched_tags:
+            matched_tags = ["s2t", "auto-ai"]
+        results.append({
+            "id": item.id,
+            "topic": best_topic,
+            "tags": ", ".join(dict.fromkeys(matched_tags)),
+            "confidence": round(min(0.99, 0.65 + best_hits * 0.1), 2),
+        })
+    return {"ok": True, "engine": "s2t-ai-classifier-v5", "classified": results}

@@ -1,0 +1,264 @@
+{
+  "demo_vi_2speakers.wav": {
+    "lang": "vi",
+    "title": "Hội thoại Tiếng Việt 2 người nói — Báo cáo S2T",
+    "duration_sec": 31.14,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.89,
+        "speaker": "Người nói 1 (Giảng viên)",
+        "text": "Chào An, nhóm mười sáu đã hoàn thiện hệ thống kho ghi âm S2T chưa?"
+      },
+      {
+        "start": 6.19,
+        "end": 14.29,
+        "speaker": "Người nói 2 (Sinh viên An)",
+        "text": "Dạ thưa thầy, nhóm em đã tích hợp xong PHP, PostgreSQL và Python nhận dạng giọng nói ạ."
+      },
+      {
+        "start": 14.59,
+        "end": 21.11,
+        "speaker": "Người nói 1 (Giảng viên)",
+        "text": "Tốt lắm, hệ thống có phân biệt được nhiều người nói và dịch sang tiếng Anh không?"
+      },
+      {
+        "start": 21.41,
+        "end": 30.84,
+        "speaker": "Người nói 2 (Sinh viên An)",
+        "text": "Có ạ, S2T tự động tách người nói, dịch song ngữ, tóm tắt AI và hỗ trợ thu âm Google Meet, Discord."
+      }
+    ],
+    "voice_mode": "windows-sapi"
+  },
+  "demo_en_2speakers.wav": {
+    "lang": "en",
+    "title": "English 2-Speaker Meeting — S2T Architecture Review",
+    "duration_sec": 28.54,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 7.51,
+        "speaker": "Speaker 1 (Alex)",
+        "text": "Welcome to the S2T architecture review. How is our Vietnamese and English transcription performing?"
+      },
+      {
+        "start": 7.86,
+        "end": 14.34,
+        "speaker": "Speaker 2 (Maya)",
+        "text": "It runs smoothly on CPU using faster-whisper and supports free Gemini and Groq cloud APIs."
+      },
+      {
+        "start": 14.69,
+        "end": 20.64,
+        "speaker": "Speaker 1 (Alex)",
+        "text": "Awesome! Can teammates capture calls directly from Google Meet and Discord?"
+      },
+      {
+        "start": 20.99,
+        "end": 28.19,
+        "speaker": "Speaker 2 (Maya)",
+        "text": "Yes, our browser extension captures call audio, diarizes both speakers, and saves transcripts automatically."
+      }
+    ],
+    "voice_mode": "edge-tts-neural"
+  },
+  "demo_ielts_speaking.wav": {
+    "lang": "en",
+    "title": "IELTS Speaking Part 3 — AI & Education (Band 8.0 Sample)",
+    "duration_sec": 30.89,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.06,
+        "speaker": "Examiner",
+        "text": "Do you think artificial intelligence will replace human teachers in the near future?"
+      },
+      {
+        "start": 5.36,
+        "end": 16.5,
+        "speaker": "Candidate",
+        "text": "Not entirely. While AI tools like speech recognition and instant translation make learning far more accessible, human teachers provide empathy and mentorship."
+      },
+      {
+        "start": 16.8,
+        "end": 22.2,
+        "speaker": "Examiner",
+        "text": "How can students use voice transcription tools responsibly for academic study?"
+      },
+      {
+        "start": 22.5,
+        "end": 30.59,
+        "speaker": "Candidate",
+        "text": "They should record lectures with consent, review key highlights, and write their own analytical notes rather than copying blindly."
+      }
+    ],
+    "voice_mode": "edge-tts-neural"
+  },
+  "demo_real_meeting_vi.wav": {
+    "lang": "vi",
+    "title": "Cuộc họp thực tế — Sprint Review & Kế hoạch bảo vệ Nhóm 16",
+    "duration_sec": 30.39,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 6.59,
+        "speaker": "Trưởng nhóm (Việt Anh)",
+        "text": "Chào Đạt và Vũ, hôm nay mình tổng kết tiến độ S2T trước buổi bảo vệ nhé."
+      },
+      {
+        "start": 6.89,
+        "end": 15.36,
+        "speaker": "Tấn Đạt (Backend)",
+        "text": "Phần PostgreSQL, API lịch hẹn và dịch song ngữ đã qua toàn bộ bài kiểm thử tự động rồi."
+      },
+      {
+        "start": 15.66,
+        "end": 23.0,
+        "speaker": "Tuấn Vũ (Frontend)",
+        "text": "Giao diện S2T, nút làm rõ giọng nói và Extension Google Meet cũng đã chạy mượt trên Docker."
+      },
+      {
+        "start": 23.3,
+        "end": 30.09,
+        "speaker": "Trưởng nhóm (Việt Anh)",
+        "text": "Tuyệt vời, mọi người nhớ ghi chú lại các mốc quan trọng để demo trực tiếp cho giảng viên."
+      }
+    ],
+    "voice_mode": "windows-sapi"
+  },
+  "demo_noisy_wind_fan.wav": {
+    "lang": "en",
+    "title": "Mẫu có tiếng ồn, gió & quạt mạnh (Test nút Enhance giọng nói)",
+    "duration_sec": 11.83,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.5,
+        "speaker": "Speaker 1 (Outdoor Wind)",
+        "text": "Testing S2T speech enhancement with strong background fan hum and outdoor wind noise."
+      },
+      {
+        "start": 5.8,
+        "end": 11.53,
+        "speaker": "Speaker 2 (Studio Fan)",
+        "text": "Click the Enhance Voice button above to strip the fan rumble and make our voices crystal clear."
+      }
+    ],
+    "voice_mode": "edge-tts-neural"
+  },
+  "real_vi_fleurs_metro.wav": {
+    "lang": "vi",
+    "title": "Giọng người thật Tiếng Việt — Thông báo khu Metro (Google FLEURS)",
+    "source": "Google FLEURS vi_vn (CC-BY-4.0)",
+    "voice_mode": "real-human-recording",
+    "duration_sec": 22.56,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.8,
+        "speaker": "Người nói thật (VN)",
+        "text": "Thông báo thông thường trong khu metro chỉ được phát bằng tiếng Catalunya,"
+      },
+      {
+        "start": 5.8,
+        "end": 12.6,
+        "speaker": "Người nói thật (VN)",
+        "text": "tuy nhiên với những sự cố bất ngờ thì thông báo sẽ được thực hiện qua hệ thống tự động"
+      },
+      {
+        "start": 12.6,
+        "end": 22.56,
+        "speaker": "Người nói thật (VN)",
+        "text": "bằng nhiều thứ tiếng gồm tiếng Tây Ban Nha, tiếng Anh, tiếng Pháp, tiếng Ả Rập và tiếng Nhật."
+      }
+    ]
+  },
+  "real_vi_fleurs_history.wav": {
+    "lang": "vi",
+    "title": "Giọng người thật Tiếng Việt — Lịch sử các triều đại (Google FLEURS)",
+    "source": "Google FLEURS vi_vn (CC-BY-4.0)",
+    "voice_mode": "real-human-recording",
+    "duration_sec": 16.38,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 6.2,
+        "speaker": "Người nói thật (VN)",
+        "text": "Trung Hoa cổ đại có một cách thức độc đáo để trình bày những niên đại khác nhau,"
+      },
+      {
+        "start": 6.2,
+        "end": 16.38,
+        "speaker": "Người nói thật (VN)",
+        "text": "mỗi một giai đoạn của Trung Hoa hoặc mỗi một gia tộc từng nắm giữ quyền lực tương ứng với một triều đại khác nhau."
+      }
+    ]
+  },
+  "real_en_fleurs_theories.wav": {
+    "lang": "en",
+    "title": "Real Human English — Psychology & Motivation Theories (Google FLEURS)",
+    "source": "Google FLEURS en_us (CC-BY-4.0)",
+    "voice_mode": "real-human-recording",
+    "duration_sec": 15.56,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 7.4,
+        "speaker": "Real Human Speaker (EN)",
+        "text": "These theories look at what it is about certain people that make them want the things that they do,"
+      },
+      {
+        "start": 7.4,
+        "end": 15.56,
+        "speaker": "Real Human Speaker (EN)",
+        "text": "and what things in their environment will make them do or not do certain things."
+      }
+    ]
+  },
+  "real_noisy_wind.wav": {
+    "lang": "en",
+    "title": "Mẫu ồn thật: Giọng người + Tiếng gió mạnh SNR 1dB (Microsoft DNS-Challenge)",
+    "source": "Microsoft DNS-Challenge Interspeech 2020 (CC-BY-4.0)",
+    "voice_mode": "real-human-noisy-wind",
+    "duration_sec": 10.0,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 10.0,
+        "speaker": "Real Speaker (Wind Noise 1dB)",
+        "text": "Real human voice recorded with heavy wind interference (SNR 1dB) — test DeepFilterNet3 voice enhancement."
+      }
+    ]
+  },
+  "real_noisy_fan.wav": {
+    "lang": "en",
+    "title": "Mẫu ồn thật: Giọng người + Tiếng quạt quay SNR 4dB (Microsoft DNS-Challenge)",
+    "source": "Microsoft DNS-Challenge Interspeech 2020 (CC-BY-4.0)",
+    "voice_mode": "real-human-noisy-fan",
+    "duration_sec": 10.0,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 10.0,
+        "speaker": "Real Speaker (Fan Noise 4dB)",
+        "text": "Real human voice with continuous electric fan background noise (SNR 4dB) — test DeepFilterNet3 denoising."
+      }
+    ]
+  },
+  "real_noisy_cafe.wav": {
+    "lang": "en",
+    "title": "Mẫu ồn thật: Cuộc họp qua tai nghe tại quán cà phê (Microsoft DNS-Challenge)",
+    "source": "Microsoft DNS-Challenge Real Recordings (CC-BY-4.0)",
+    "voice_mode": "real-human-noisy-cafe",
+    "duration_sec": 11.08,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 11.08,
+        "speaker": "Real Headset Speaker (Cafe)",
+        "text": "Authentic headset recording captured in a busy cafe environment — ideal benchmark for DeepFilterNet3 enhancement."
+      }
+    ]
+  }
+}

@@ -146,5 +146,119 @@
       }
     ],
     "voice_mode": "edge-tts-neural"
+  },
+  "real_vi_fleurs_metro.wav": {
+    "lang": "vi",
+    "title": "Giọng người thật Tiếng Việt — Thông báo khu Metro (Google FLEURS)",
+    "source": "Google FLEURS vi_vn (CC-BY-4.0)",
+    "voice_mode": "real-human-recording",
+    "duration_sec": 22.56,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 5.8,
+        "speaker": "Người nói thật (VN)",
+        "text": "Thông báo thông thường trong khu metro chỉ được phát bằng tiếng Catalunya,"
+      },
+      {
+        "start": 5.8,
+        "end": 12.6,
+        "speaker": "Người nói thật (VN)",
+        "text": "tuy nhiên với những sự cố bất ngờ thì thông báo sẽ được thực hiện qua hệ thống tự động"
+      },
+      {
+        "start": 12.6,
+        "end": 22.56,
+        "speaker": "Người nói thật (VN)",
+        "text": "bằng nhiều thứ tiếng gồm tiếng Tây Ban Nha, tiếng Anh, tiếng Pháp, tiếng Ả Rập và tiếng Nhật."
+      }
+    ]
+  },
+  "real_vi_fleurs_history.wav": {
+    "lang": "vi",
+    "title": "Giọng người thật Tiếng Việt — Lịch sử các triều đại (Google FLEURS)",
+    "source": "Google FLEURS vi_vn (CC-BY-4.0)",
+    "voice_mode": "real-human-recording",
+    "duration_sec": 16.38,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 6.2,
+        "speaker": "Người nói thật (VN)",
+        "text": "Trung Hoa cổ đại có một cách thức độc đáo để trình bày những niên đại khác nhau,"
+      },
+      {
+        "start": 6.2,
+        "end": 16.38,
+        "speaker": "Người nói thật (VN)",
+        "text": "mỗi một giai đoạn của Trung Hoa hoặc mỗi một gia tộc từng nắm giữ quyền lực tương ứng với một triều đại khác nhau."
+      }
+    ]
+  },
+  "real_en_fleurs_theories.wav": {
+    "lang": "en",
+    "title": "Real Human English — Psychology & Motivation Theories (Google FLEURS)",
+    "source": "Google FLEURS en_us (CC-BY-4.0)",
+    "voice_mode": "real-human-recording",
+    "duration_sec": 15.56,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 7.4,
+        "speaker": "Real Human Speaker (EN)",
+        "text": "These theories look at what it is about certain people that make them want the things that they do,"
+      },
+      {
+        "start": 7.4,
+        "end": 15.56,
+        "speaker": "Real Human Speaker (EN)",
+        "text": "and what things in their environment will make them do or not do certain things."
+      }
+    ]
+  },
+  "real_noisy_wind.wav": {
+    "lang": "en",
+    "title": "Mẫu ồn thật: Giọng người + Tiếng gió mạnh SNR 1dB (Microsoft DNS-Challenge)",
+    "source": "Microsoft DNS-Challenge Interspeech 2020 (CC-BY-4.0)",
+    "voice_mode": "real-human-noisy-wind",
+    "duration_sec": 10.0,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 10.0,
+        "speaker": "Real Speaker (Wind Noise 1dB)",
+        "text": "Real human voice recorded with heavy wind interference (SNR 1dB) — test DeepFilterNet3 voice enhancement."
+      }
+    ]
+  },
+  "real_noisy_fan.wav": {
+    "lang": "en",
+    "title": "Mẫu ồn thật: Giọng người + Tiếng quạt quay SNR 4dB (Microsoft DNS-Challenge)",
+    "source": "Microsoft DNS-Challenge Interspeech 2020 (CC-BY-4.0)",
+    "voice_mode": "real-human-noisy-fan",
+    "duration_sec": 10.0,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 10.0,
+        "speaker": "Real Speaker (Fan Noise 4dB)",
+        "text": "Real human voice with continuous electric fan background noise (SNR 4dB) — test DeepFilterNet3 denoising."
+      }
+    ]
+  },
+  "real_noisy_cafe.wav": {
+    "lang": "en",
+    "title": "Mẫu ồn thật: Cuộc họp qua tai nghe tại quán cà phê (Microsoft DNS-Challenge)",
+    "source": "Microsoft DNS-Challenge Real Recordings (CC-BY-4.0)",
+    "voice_mode": "real-human-noisy-cafe",
+    "duration_sec": 11.08,
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 11.08,
+        "speaker": "Real Headset Speaker (Cafe)",
+        "text": "Authentic headset recording captured in a busy cafe environment — ideal benchmark for DeepFilterNet3 enhancement."
+      }
+    ]
   }
 }

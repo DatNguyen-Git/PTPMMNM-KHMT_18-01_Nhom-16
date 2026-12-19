@@ -1,5 +1,7 @@
 FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
+    && curl -fSL "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl" -o /usr/local/bin/deep-filter \
+    && chmod +x /usr/local/bin/deep-filter \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY asr-python/requirements.txt ./
