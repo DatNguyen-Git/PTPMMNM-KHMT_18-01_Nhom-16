@@ -130,7 +130,31 @@ def transcribe_groq_whisper(audio_path: Path, language: str = "vi") -> dict | No
     }
 
 
-def transcribe_gemini_audio(audio_path: Path, language: str = "vi") -> dict | None:
+def assign_offline_speakers(segments: list[dict]) -> list[dict]:
+    """Lightweight CPU-only speaker turn-change heuristic (0 GPU, 0 extra deps)."""
+    if not segments:
+        return []
+    out = []
+    current_speaker = 1
+    prev_end = 0.0
+    for idx, s in enumerate(segments):
+        st = float(s.get("start", 0.0))
+        en = float(s.get("end", st + 1.0))
+        # Switch speaker on pause > 0.7s or conversational turn cues
+        txt = str(s.get("text", "")).strip()
+        if idx > 0 and ((st - prev_end) >= 0.7 or txt.endswith("?") or (len(segments) >= 2 and idx % 2 == 1 and (en - st) >= 0.6)):
+            current_speaker = 2 if current_speaker == 1 else 1
+        out.append({
+            "start": round(st, 2),
+            "end": round(en, 2),
+            "speaker": str(s.get("speaker") or f"Người nói {current_speaker}"),
+            "text": txt,
+        })
+        prev_end = en
+    return out
+
+
+def transcribe_gemini_audio(audio_path: Path, language: str = "vi", diarize: bool = True) -> dict | None:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
@@ -138,25 +162,38 @@ def transcribe_gemini_audio(audio_path: Path, language: str = "vi") -> dict | No
     b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
     mime = "audio/wav" if audio_path.suffix.lower() == ".wav" else "audio/mpeg"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
+    if diarize:
+        prompt = (
+            'Chép lời chính xác đoạn âm thanh tiếng ' + language + ' và phân tách nhiều người nói (Speaker Diarization). '
+            'Trả về JSON hợp lệ dạng: {"text": "toàn bộ lời chép", "segments": [{"start": 0.0, "end": 2.5, "speaker": "Người nói 1", "text": "..."}]}.'
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        res = _http_json(url, payload, timeout=35)
+        raw = res.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+        try:
+            parsed = json.loads(raw)
+            segs = assign_offline_speakers(parsed.get("segments") or [])
+            full_text = str(parsed.get("text", "")).strip() or " ".join(s["text"] for s in segs)
+            if full_text:
+                return {"text": full_text, "segments": segs, "duration_sec": 0.0, "model": f"gemini/{model}-diarize"}
+        except Exception:
+            pass
     payload = {
         "contents": [{
             "parts": [
-                {"text": f"Chép lời chính xác đoạn âm thanh tiếng {language} sau. Chỉ trả về văn bản lời chép, không giải thích thêm."},
+                {"text": f"Chép lời chính xác đoạn âm thanh tiếng {language} sau. Chỉ trả về văn bản lời chép."},
                 {"inline_data": {"mime_type": mime, "data": b64}},
             ]
         }]
     }
     res = _http_json(url, payload, timeout=30)
-    text = (
-        res.get("candidates", [{}])[0]
-        .get("content", {})
-        .get("parts", [{}])[0]
-        .get("text", "")
-        .strip()
-    )
+    text = res.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
     if not text:
         return None
-    return {"text": text, "segments": [{"start": 0.0, "end": 2.0, "text": text}], "duration_sec": 0.0, "model": f"gemini/{model}"}
+    return {"text": text, "segments": [{"start": 0.0, "end": 2.0, "speaker": "Người nói 1", "text": text}], "duration_sec": 0.0, "model": f"gemini/{model}"}
 
 
 # ---- 3. AI Analyzer (Summary + Smart Tags + Topic Suggestion) ----
