@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from app.ai_providers import (
     analyze_transcript,
+    assign_offline_speakers,
     mvsep_denoise_if_configured,
     semantic_rank,
     transcribe_gemini_audio,
@@ -69,18 +70,18 @@ def _mock_transcribe(filename: str, duration: float) -> dict:
     if "demo_an" in name or "an_anh" in name:
         text = "Xin chào, tôi tên là Anh, sinh viên khoa Khoa học Máy tính học môn Phát triển phần mềm mã nguồn mở."
         segs = [
-            {"start": 0.0, "end": round(dur * 0.45, 2), "text": "Xin chào, tôi tên là Anh,"},
-            {"start": round(dur * 0.45, 2), "end": dur, "text": "sinh viên khoa Khoa học Máy tính học môn Phát triển phần mềm mã nguồn mở."},
+            {"start": 0.0, "end": round(dur * 0.45, 2), "speaker": "Người nói 1", "text": "Xin chào, tôi tên là Anh,"},
+            {"start": round(dur * 0.45, 2), "end": dur, "speaker": "Người nói 2", "text": "sinh viên khoa Khoa học Máy tính học môn Phát triển phần mềm mã nguồn mở."},
         ]
     elif "common_voice" in name or "demo_cv" in name:
         text = "Hệ thống lưu trữ và tra cứu bản ghi âm tiếng Việt hoạt động ổn định trên Linux."
-        segs = [{"start": 0.0, "end": dur, "text": text}]
+        segs = [{"start": 0.0, "end": dur, "speaker": "Người nói 1", "text": text}]
     elif "terms" in name or "postgres" in name:
         text = "Nhóm 16 sử dụng FastAPI, PostgreSQL và faster-whisper để chép lời và lập chỉ mục tìm kiếm."
-        segs = [{"start": 0.0, "end": dur, "text": text}]
+        segs = [{"start": 0.0, "end": dur, "speaker": "Người nói 1", "text": text}]
     else:
         text = f"Bản ghi âm tiếng Việt ({filename}) đã được nhận dạng thành công và sẵn sàng hiệu đính."
-        segs = [{"start": 0.0, "end": dur, "text": text}]
+        segs = [{"start": 0.0, "end": dur, "speaker": "Người nói 1", "text": text}]
     return {"text": text, "segments": segs, "duration_sec": dur, "model": "mock-deterministic-vi"}
 
 
@@ -179,7 +180,7 @@ async def transcribe(
             "recording_id": recording_id,
             "status": "done",
             "text": result["text"],
-            "segments": result["segments"],
+            "segments": assign_offline_speakers(result["segments"]),
             "language": language,
             "duration_sec": result["duration_sec"] or dur,
             "model": result["model"],
