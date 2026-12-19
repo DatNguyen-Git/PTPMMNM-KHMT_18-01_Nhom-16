@@ -64,13 +64,33 @@
       $('status').textContent = 'Đang thu âm cuộc gọi trực tiếp...';
     });
   });
-  $('openTranscriptBtn')?.addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id) {
-        chrome.tabs.sendMessage(tabs[0].id, { type: 'S2T_OPEN_TRANSCRIPT' }, () => {
-          $('status').textContent = '✅ Đã mở cửa sổ Transcript Realtime trên tab hiện tại!';
+  $('openTranscriptBtn')?.addEventListener('click', async () => {
+    chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
+      const tabId = tabs[0]?.id;
+      if (!tabId) return;
+      const sendOpen = () => {
+        chrome.tabs.sendMessage(tabId, { type: 'S2T_OPEN_TRANSCRIPT' }, () => {
+          if (chrome.runtime.lastError) {
+            $('status').textContent = '⚠️ Hãy mở một trang web (YouTube, Discord, Meet...) rồi bấm lại.';
+          } else {
+            $('status').textContent = '✅ Đã mở cửa sổ Transcript Realtime!';
+            setTimeout(() => window.close(), 350);
+          }
         });
-      }
+      };
+      chrome.tabs.sendMessage(tabId, { type: 'S2T_OPEN_TRANSCRIPT' }, async () => {
+        if (chrome.runtime.lastError && chrome.scripting) {
+          try {
+            await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+            setTimeout(sendOpen, 200);
+          } catch (e) {
+            $('status').textContent = '⚠️ Không thể mở trên trang hệ thống Chrome. Hãy mở YouTube/Discord/Meet.';
+          }
+        } else {
+          $('status').textContent = '✅ Đã mở cửa sổ Transcript Realtime!';
+          setTimeout(() => window.close(), 350);
+        }
+      });
     });
   });
 })();

@@ -97,6 +97,7 @@ export function AudioDetailView() {
   const audioRef = useRef<HTMLMediaElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const segRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const transcriptBoxRef = useRef<HTMLDivElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [curTime, setCurTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -248,13 +249,43 @@ export function AudioDetailView() {
     return [{ start: 0, end: Math.max(1, rec.duration_sec), speaker: "Người nói 1", text: rec.effective_transcript }];
   }, [rec]);
 
+  // High-frequency 60fps time sync while playing so active sentence jumps immediately without 300ms lag
   useEffect(() => {
-    const idx = segments.findIndex((s) => curTime >= s.start && curTime <= s.end + 0.15);
+    if (!playing) return;
+    let rafId = 0;
+    const tick = () => {
+      const el = audioRef.current;
+      if (el && !el.paused) {
+        setCurTime(el.currentTime);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [playing]);
+
+  useEffect(() => {
+    if (!segments.length) return;
+    // Match exact active sentence, or smoothly keep/advance to the latest started sentence across brief silence gaps
+    let idx = segments.findIndex((s) => curTime >= s.start - 0.08 && curTime <= s.end + 0.12);
+    if (idx === -1) {
+      for (let i = segments.length - 1; i >= 0; i--) {
+        if (curTime >= segments[i].start - 0.08) {
+          idx = i;
+          break;
+        }
+      }
+    }
     if (idx !== -1 && idx !== activeIdx) {
       setActiveIdx(idx);
-      segRefs.current[idx]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const box = transcriptBoxRef.current;
+      const card = segRefs.current[idx];
+      if (box && card) {
+        const targetTop = card.offsetTop - box.offsetTop - Math.max(0, (box.clientHeight - card.clientHeight) / 2);
+        box.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      }
     }
-  }, [curTime, segments]);
+  }, [curTime, segments, activeIdx]);
 
   const uniqueSpeakers = useMemo(() => Array.from(new Set(segments.map((s) => s.speaker || "Người nói 1"))), [segments]);
 
@@ -849,7 +880,7 @@ export function AudioDetailView() {
                   </div>
 
                   {/* Multi-Speaker Synced Follow-Along Segments */}
-                  <div onMouseUp={handleTranscriptMouseUp} className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1 select-text">
+                  <div ref={transcriptBoxRef} onMouseUp={handleTranscriptMouseUp} className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1 select-text relative">
                     {segments.map((seg, idx) => {
                       const spk = seg.speaker || "Người nói 1";
                       const spkNum = uniqueSpeakers.indexOf(spk);

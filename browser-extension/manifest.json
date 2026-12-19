@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "S2T — Ghi âm, Bắt nguồn m3u8/Audio & Transcript Realtime",
-  "version": "5.0.0",
+  "version": "5.0.7",
   "description": "Tự động nhận diện nguồn media (m3u8, audio, video), hiện icon chuyển tiếp về S2T và mở cửa sổ transcript realtime ngay trong Google Meet, Discord, Zoom, YouTube.",
   "permissions": [
     "tabCapture",
     "activeTab",
     "storage",
     "tabs",
-    "webRequest"
+    "webRequest",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>"
