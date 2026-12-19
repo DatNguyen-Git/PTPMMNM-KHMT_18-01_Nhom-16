@@ -22,6 +22,11 @@ services:
     environment:
       ASR_ENGINE: ${ASR_ENGINE:-auto}
       ASR_MODEL: ${ASR_MODEL:-tiny}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      MVSEP_API_KEY: ${MVSEP_API_KEY:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
     ports:
       - "8001:8001"
 

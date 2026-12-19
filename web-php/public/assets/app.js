@@ -4,6 +4,9 @@
     recordings: [],
     activeId: null,
     activeRec: null,
+    waveformPeaks: [],
+    mediaRecorder: null,
+    recordedChunks: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -33,6 +36,106 @@
     return data;
   }
 
+  // ---- Interactive Canvas Waveform (Scriberr-inspired, zero npm deps) ----
+  async function loadWaveform(audioUrl) {
+    const canvas = $('waveformCanvas');
+    state.waveformPeaks = [];
+    drawWaveform(0);
+    try {
+      const resp = await fetch(audioUrl);
+      const buf = await resp.arrayBuffer();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const decoded = await ctx.decodeAudioData(buf);
+      const data = decoded.getChannelData(0);
+      const bars = 96;
+      const step = Math.max(1, Math.floor(data.length / bars));
+      const peaks = [];
+      for (let i = 0; i < bars; i++) {
+        let max = 0;
+        for (let j = 0; j < step; j++) {
+          const v = Math.abs(data[i * step + j] || 0);
+          if (v > max) max = v;
+        }
+        peaks.push(max);
+      }
+      state.waveformPeaks = peaks;
+      drawWaveform(0);
+      ctx.close().catch(() => {});
+    } catch {
+      // Fallback placeholder waveform
+      state.waveformPeaks = Array.from({ length: 64 }, (_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.4)));
+      drawWaveform(0);
+    }
+  }
+
+  function drawWaveform(progressRatio) {
+    const canvas = $('waveformCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, w, h);
+    const peaks = state.waveformPeaks;
+    if (!peaks.length) return;
+    const barW = w / peaks.length;
+    for (let i = 0; i < peaks.length; i++) {
+      const ratio = i / peaks.length;
+      const barH = Math.max(4, peaks[i] * (h - 14));
+      const y = (h - barH) / 2;
+      ctx.fillStyle = ratio <= progressRatio ? '#38bdf8' : '#475569';
+      ctx.fillRect(i * barW + 1, y, Math.max(2, barW - 2), barH);
+    }
+  }
+
+  $('waveformCanvas').addEventListener('click', (e) => {
+    const audio = $('wsAudio');
+    if (!audio.duration || !isFinite(audio.duration)) return;
+    const rect = $('waveformCanvas').getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * audio.duration;
+    drawWaveform(ratio);
+  });
+
+  // ---- Browser Mic Recorder (OpenTranscribe-inspired) ----
+  $('micBtn').addEventListener('click', async () => {
+    const btn = $('micBtn');
+    const st = $('micStatus');
+    if (state.mediaRecorder && state.mediaRecorder.state === 'recording') {
+      state.mediaRecorder.stop();
+      btn.textContent = '🎙 Thu âm';
+      st.textContent = 'Đã dừng thu âm — đang gắn tệp vào biểu mẫu...';
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      st.textContent = 'Trình duyệt không hỗ trợ thu âm Micro.';
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.recordedChunks = [];
+      const mr = new MediaRecorder(stream);
+      state.mediaRecorder = mr;
+      mr.ondataavailable = (ev) => { if (ev.data.size > 0) state.recordedChunks.push(ev.data); };
+      mr.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(state.recordedChunks, { type: mr.mimeType || 'audio/webm' });
+        const file = new File([blob], `mic_${Date.now()}.webm`, { type: blob.type });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        $('recFile').files = dt.files;
+        st.textContent = `Đã gắn bản thu trực tiếp (${(blob.size / 1024).toFixed(1)} KB). Bấm Tải lên để chép lời.`;
+      };
+      mr.start();
+      btn.textContent = '⏹ Dừng thu';
+      st.textContent = 'Đang thu âm từ Micro... bấm "Dừng thu" khi xong.';
+    } catch (err) {
+      st.textContent = 'Không thể truy cập Micro: ' + err.message;
+    }
+  });
+
   async function loadTopics() {
     const res = await apiFetch('/api.php?action=topics');
     state.topics = res.data || [];
@@ -54,8 +157,15 @@
 
   async function loadRecordings() {
     const q = $('searchInput').value.trim();
-    const tid = $('filterTopic').value;
-    const params = new URLSearchParams({ action: 'search', q, topic_id: tid });
+    const params = new URLSearchParams({
+      action: 'search',
+      q,
+      topic_id: $('filterTopic').value,
+      status: $('filterStatus').value,
+      sort: $('sortSelect').value,
+      tag: $('filterTag').value.trim(),
+      mode: $('searchMode').value,
+    });
     const res = await apiFetch(`/api.php?${params.toString()}`);
     state.recordings = res.data || [];
     renderList(q);
@@ -66,17 +176,18 @@
     const meta = $('searchMeta');
     ul.innerHTML = '';
     if (!state.recordings.length) {
-      meta.textContent = q ? `Không tìm thấy bản ghi nào khớp với "${q}".` : 'Chưa có bản ghi nào trong kho.';
+      meta.textContent = q ? `Không tìm thấy bản ghi nào khớp với "${q}".` : 'Chưa có bản ghi nào phù hợp bộ lọc.';
       return;
     }
     meta.textContent = q
-      ? `Tìm thấy ${state.recordings.length} bản ghi khớp với "${q}".`
+      ? `Tìm thấy ${state.recordings.length} bản ghi cho "${q}" (${$('searchMode').value}).`
       : `Hiển thị ${state.recordings.length} bản ghi.`;
 
     for (const r of state.recordings) {
       const li = document.createElement('li');
       li.className = 'recording-item' + (r.id === state.activeId ? ' active' : '');
       li.tabIndex = 0;
+      const tagsHtml = (r.ai_tags || []).map((t) => `<span class="tag-chip" data-tag="${t}">#${t}</span>`).join('');
       li.innerHTML = `
         <div class="recording-item-head">
           <span class="recording-title"></span>
@@ -84,8 +195,16 @@
         </div>
         <div class="muted">${r.topic_name} · ${r.recorded_at} · ${Number(r.duration_sec).toFixed(1)}s</div>
         <p class="recording-snippet">${r.snippet_html}</p>
+        ${tagsHtml ? `<div class="tag-chips">${tagsHtml}</div>` : ''}
       `;
       li.querySelector('.recording-title').textContent = `#${r.id} — ${r.title}`;
+      li.querySelectorAll('.tag-chip').forEach((chip) => {
+        chip.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          $('filterTag').value = chip.dataset.tag;
+          loadRecordings();
+        });
+      });
       li.addEventListener('click', () => openRecording(r.id));
       li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRecording(r.id); } });
       ul.appendChild(li);
@@ -101,20 +220,40 @@
     $('wsEmpty').hidden = true;
     $('wsContent').hidden = false;
     $('wsTitle').textContent = `#${r.id} — ${r.title}`;
-    $('wsMeta').textContent = `Chủ đề: ${r.topic_name} · Ngày thu: ${r.recorded_at} · Nguồn: ${r.source_info || 'Không rõ'} · Mô hình: ${r.asr_model || 'N/A'}`;
+    const denoiseTag = r.denoise_applied ? ' · MVSEP Denoise: Bật' : '';
+    $('wsMeta').textContent = `Chủ đề: ${r.topic_name} · Ngày thu: ${r.recorded_at} · Nguồn: ${r.source_info || 'Không rõ'} · ASR: ${r.asr_model || 'N/A'}${denoiseTag}`;
 
     const badge = $('wsStatusBadge');
     badge.textContent = statusLabel(r.status);
     badge.className = `badge badge-${r.status}`;
     badge.hidden = false;
 
-    const audio = $('wsAudio');
-    audio.src = `/audio.php?id=${r.id}&t=${Date.now()}`;
+    const audioUrl = `/audio.php?id=${r.id}&t=${Date.now()}`;
+    $('wsAudio').src = audioUrl;
+    loadWaveform(audioUrl);
+
+    // AI Insights panel
+    $('wsAiSummary').textContent = r.ai_summary || 'Chưa có tóm tắt AI — bấm "Phân tích AI lại" để sinh tóm tắt & thẻ.';
+    $('wsAiProvider').textContent = r.ai_provider ? `Engine: ${r.ai_provider}` : '';
+    const tagWrap = $('wsAiTags');
+    tagWrap.innerHTML = '';
+    for (const t of (r.ai_tags || [])) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tag-chip';
+      btn.textContent = `#${t}`;
+      btn.addEventListener('click', () => {
+        $('filterTag').value = t;
+        loadRecordings();
+      });
+      tagWrap.appendChild(btn);
+    }
 
     $('editTitle').value = r.title;
     $('editTopic').value = String(r.topic_id);
     $('editDate').value = r.recorded_at;
     $('editSource').value = r.source_info || '';
+    $('editTags').value = (r.ai_tags || []).join(', ');
     $('editTranscript').value = r.effective_transcript || '';
     $('wsEditedAt').textContent = r.transcript_edited_at
       ? `Hiệu đính gần nhất: ${r.transcript_edited_at}`
@@ -140,8 +279,8 @@
       btn.dataset.end = String(seg.end || 0);
       btn.textContent = `[${Number(seg.start || 0).toFixed(1)}s - ${Number(seg.end || 0).toFixed(1)}s] ${seg.text}`;
       btn.addEventListener('click', () => {
-        audio.currentTime = Number(seg.start || 0);
-        audio.play().catch(() => {});
+        $('wsAudio').currentTime = Number(seg.start || 0);
+        $('wsAudio').play().catch(() => {});
       });
       segBox.appendChild(btn);
     }
@@ -156,11 +295,15 @@
     $('deleteBtn').disabled = readOnly;
     $('retryBtn').disabled = readOnly;
     $('uploadBtn').disabled = readOnly;
+    $('analyzeBtn').disabled = readOnly;
   }
 
-  // Audio playback segment highlight sync
   $('wsAudio').addEventListener('timeupdate', () => {
-    const t = $('wsAudio').currentTime;
+    const audio = $('wsAudio');
+    const t = audio.currentTime;
+    if (audio.duration && isFinite(audio.duration)) {
+      drawWaveform(t / audio.duration);
+    }
     for (const btn of $('wsSegments').querySelectorAll('.seg-btn')) {
       const s = Number(btn.dataset.start);
       const e = Number(btn.dataset.end);
@@ -170,9 +313,8 @@
 
   $('uploadForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const btn = $('uploadBtn');
-    btn.disabled = true;
-    showStatus('Đang tải tệp lên và gửi sang dịch vụ Python ASR để chép lời...');
+    $('uploadBtn').disabled = true;
+    showStatus('Đang tải tệp lên, chép lời ASR và phân tích tóm tắt/gắn thẻ AI...');
     try {
       const fd = new FormData($('uploadForm'));
       const res = await apiFetch('/api.php?action=upload', { method: 'POST', body: fd });
@@ -180,7 +322,7 @@
       if (rec.status === 'error') {
         showStatus(`Đã lưu bản ghi #${rec.id} nhưng nhận dạng ASR thất bại — bấm "Thử lại" hoặc nhập thủ công.`, true);
       } else {
-        showStatus(`Đã tải lên và chép lời thành công cho bản ghi #${rec.id}!`);
+        showStatus(`Hoàn tất chép lời & phân tích AI cho bản ghi #${rec.id}!`);
       }
       $('uploadForm').reset();
       $('recDate').value = new Date().toISOString().slice(0, 10);
@@ -190,6 +332,20 @@
       showStatus(err.message, true);
     } finally {
       updateRolePermissions();
+    }
+  });
+
+  $('analyzeBtn').addEventListener('click', async () => {
+    if (!state.activeId) return;
+    showStatus(`Đang chạy phân tích AI (tóm tắt & gắn thẻ) cho bản ghi #${state.activeId}...`);
+    try {
+      const res = await apiFetch(`/api.php?action=analyze&id=${state.activeId}`, { method: 'POST' });
+      const hint = res.suggested_topic ? ` (Chủ đề AI gợi ý: ${res.suggested_topic})` : '';
+      showStatus(`Đã cập nhật tóm tắt & Smart Tags AI${hint}!`);
+      await loadRecordings();
+      await openRecording(state.activeId);
+    } catch (err) {
+      showStatus(err.message, true);
     }
   });
 
@@ -211,11 +367,9 @@
     }
   });
 
-  $('searchForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    await loadRecordings();
-  });
-  $('filterTopic').addEventListener('change', () => loadRecordings());
+  $('searchForm').addEventListener('submit', (e) => { e.preventDefault(); loadRecordings(); });
+  ['filterTopic', 'filterStatus', 'sortSelect', 'searchMode'].forEach((id) => $(id).addEventListener('change', loadRecordings));
+  $('filterTag').addEventListener('change', loadRecordings);
 
   $('editForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -226,6 +380,7 @@
         topic_id: Number($('editTopic').value),
         recorded_at: $('editDate').value,
         source_info: $('editSource').value.trim(),
+        ai_tags: $('editTags').value.trim(),
         edited_transcript: $('editTranscript').value,
       };
       const res = await apiFetch(`/api.php?action=update_transcript&id=${state.activeId}`, {
@@ -246,11 +401,7 @@
     showStatus(`Đang thử lại nhận dạng cho bản ghi #${state.activeId} (không tạo bản ghi trùng)...`);
     try {
       const res = await apiFetch(`/api.php?action=retry&id=${state.activeId}`, { method: 'POST' });
-      if (res.data.status === 'done') {
-        showStatus(`Thử lại thành công trên đúng bản ghi #${res.data.id}!`);
-      } else {
-        showStatus(`Thử lại vẫn lỗi: ${res.data.error_message}`, true);
-      }
+      showStatus(res.data.status === 'done' ? `Thử lại thành công trên đúng bản ghi #${res.data.id}!` : `Thử lại vẫn lỗi: ${res.data.error_message}`, res.data.status !== 'done');
       await loadRecordings();
       await openRecording(res.data.id);
     } catch (err) {
@@ -260,14 +411,8 @@
 
   $('copyBtn').addEventListener('click', async () => {
     const text = $('editTranscript').value;
-    try {
-      await navigator.clipboard.writeText(text);
-      showStatus('Đã sao chép nội dung lời chép vào bộ nhớ tạm.');
-    } catch {
-      $('editTranscript').select();
-      document.execCommand('copy');
-      showStatus('Đã sao chép lời chép.');
-    }
+    try { await navigator.clipboard.writeText(text); } catch { $('editTranscript').select(); document.execCommand('copy'); }
+    showStatus('Đã sao chép nội dung lời chép.');
   });
 
   $('deleteBtn').addEventListener('click', async () => {
@@ -289,24 +434,18 @@
 
   $('roleSelect').addEventListener('change', updateRolePermissions);
 
-  // Keyboard shortcuts: / focus search, Ctrl+S save transcript, Space toggle audio
   document.addEventListener('keydown', (e) => {
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag);
-    if (e.key === '/' && !typing) {
-      e.preventDefault();
-      $('searchInput').focus();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.activeId) {
-      e.preventDefault();
-      $('editForm').requestSubmit();
-    } else if (e.key === ' ' && !typing && state.activeId) {
+    if (e.key === '/' && !typing) { e.preventDefault(); $('searchInput').focus(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.activeId) { e.preventDefault(); $('editForm').requestSubmit(); }
+    else if (e.key === ' ' && !typing && state.activeId) {
       e.preventDefault();
       const audio = $('wsAudio');
       if (audio.paused) audio.play().catch(() => {}); else audio.pause();
     }
   });
 
-  // Init
   (async () => {
     $('recDate').value = new Date().toISOString().slice(0, 10);
     updateRolePermissions();
@@ -314,9 +453,7 @@
       await loadTopics();
       await loadRecordings();
       const urlRecId = Number(new URLSearchParams(window.location.search).get('recording_id') || 0);
-      if (urlRecId > 0) {
-        await openRecording(urlRecId);
-      }
+      if (urlRecId > 0) await openRecording(urlRecId);
     } catch (err) {
       showStatus('Không thể tải dữ liệu khởi tạo: ' + err.message, true);
     }
