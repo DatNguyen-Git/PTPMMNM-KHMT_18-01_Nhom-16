@@ -1,11 +1,10 @@
-﻿.env
-*.local
-web-php/vendor/
+.env
+storage/
+*.sqlite
+*.db
 asr-python/.venv/
-asr-python/venv/
 __pycache__/
 *.pyc
-uploads/
-models_cache/
-.vs/
 .DS_Store
+Thumbs.db
+graphify-out/
