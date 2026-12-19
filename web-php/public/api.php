@@ -60,13 +60,24 @@ function formatSrtTime(float $sec): string
     return sprintf('%02d:%02d:%02d,%03d', $h, $m, $s, $ms);
 }
 
-function runAiAnalyzeForRecording(int $recId, string $text): ?array
+function extractAiConfig(array $in): array
+{
+    $cfg = [];
+    foreach (['provider', 'api_key', 'ollama_url', 'ollama_model'] as $k) {
+        if (isset($in[$k]) && is_string($in[$k]) && trim($in[$k]) !== '') {
+            $cfg[$k] = trim($in[$k]);
+        }
+    }
+    return $cfg;
+}
+
+function runAiAnalyzeForRecording(int $recId, string $text, array $aiCfg = []): ?array
 {
     if (trim($text) === '') {
         return null;
     }
     $topics = array_column(TopicRepository::all(), 'name');
-    $ai = AsrClient::analyze($text, $topics);
+    $ai = AsrClient::analyze($text, $topics, $aiCfg);
     if ($ai['ok'] && isset($ai['data'])) {
         $d = $ai['data'];
         RecordingRepository::updateAiInsights(
@@ -310,7 +321,7 @@ try {
             if (!in_array($target, ['en', 'vi'], true)) {
                 $target = 'en';
             }
-            $tr = AsrClient::translate((string)$rec['effective_transcript'], (array)$rec['segments'], $target);
+            $tr = AsrClient::translate((string)$rec['effective_transcript'], (array)$rec['segments'], $target, extractAiConfig($in));
             if (!$tr['ok']) {
                 jsonOut(['ok' => false, 'error' => 'Dịch vụ dịch AI chưa phản hồi.'], 502);
             }
@@ -353,11 +364,24 @@ try {
             if (!$rec) {
                 jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
             }
-            $ai = runAiAnalyzeForRecording($id, (string)$rec['effective_transcript']);
+            $ai = runAiAnalyzeForRecording($id, (string)$rec['effective_transcript'], extractAiConfig(getInputData()));
             if ($ai === null) {
                 jsonOut(['ok' => false, 'error' => 'Chưa có lời chép hoặc dịch vụ AI không phản hồi.'], 422);
             }
             jsonOut(['ok' => true, 'suggested_topic' => $ai['suggested_topic'] ?? '', 'data' => RecordingRepository::find($id)]);
+
+        case 'update_segment':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $in = getInputData();
+            $updated = RecordingRepository::updateSegment($id, (int)($in['index'] ?? -1), (string)($in['text'] ?? ''));
+            if (!$updated) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            jsonOut(['ok' => true, 'data' => $updated]);
 
         case 'rename_speaker':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
