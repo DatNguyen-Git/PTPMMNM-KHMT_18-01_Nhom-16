@@ -83,3 +83,8 @@ Tất cả các endpoint hỗ trợ CORS (`Access-Control-Allow-Origin: *`) đ�
 | `/api.php?action=search&q=&topic_id=` | `GET` | API tra cứu công khai trả về `snippet_html` có thẻ `<mark>`, `audio_url`, `detail_url` |
 | `/api.php?action=export&id=N&format=txt\|srt` | `GET` | Tải xuống bản lời đã hiệu đính dạng `.txt` hoặc `.srt` |
 | `/audio.php?id=N` | `GET` | Phát trực tuyến tệp âm thanh (trả `404` ngay khi bản ghi bị xóa) |
+
+## 3. Endpoints AI mở rộng (v1.1)
+- **`POST /analyze` (Python `:8001`)** & **`POST /api.php?action=analyze&id=N` (PHP `:8000`):** Sinh `summary`, `tags` (Smart Tags), `suggested_topic` qua Gemini Free API → Ollama → Offline Vietnamese NLP fallback.
+- **`POST /semantic-search` (Python `:8001`)** & **`GET /api.php?action=search&mode=hybrid&sort=newest|oldest|duration_desc|duration_asc|title_asc&status=&tag=`:** Tìm kiếm lai từ khóa + ngữ nghĩa TF-IDF, lọc thẻ AI và sắp xếp đa tiêu chí.
+- **MVSEP Denoise trên `POST /transcribe`:** Truyền thêm trường `denoise=1` để tách giọng nói qua MVSEP Free API (khi có `MVSEP_API_KEY`).

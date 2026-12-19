@@ -44,3 +44,11 @@ Dự án tuân thủ đầy đủ kiểm kê **4 lớp giấy phép** theo yêu 
 | Mẫu ghi âm tự thu / tự tạo Nhóm 16 (`samples/audio/*.wav`) | Nhóm 16 (có xác nhận đồng ý trong `samples/consent_log.md`) | **CC0-1.0** | Phục vụ kiểm thử tự động & ca demo bảo vệ (`"An"`/`"Anh"`) |
 | Upstream Agent Skills (`obra/superpowers`) | <https://github.com/obra/superpowers> | **MIT** | Tùy biến tại `.agents/skills/nhom16-*` |
 | Upstream Agent Skills (`trailofbits/skills`) | <https://github.com/trailofbits/skills> | **CC BY-SA 4.0** | Tùy biến tại `.agents/skills/nhom16-*` |
+
+## Tùy chọn Free Cloud/Local APIs (v1.1 — không bắt buộc khi chạy offline)
+| Dịch vụ | Mục đích | Điều khoản / Chế độ |
+|---|---|---|
+| Google Gemini API (`gemini-2.5-flash`) | Tóm tắt, Smart Tags, phân loại, STT tùy chọn | Free Tier API (Google AI Studio Terms) |
+| Groq Cloud API (`whisper-large-v3-turbo`) | Chép lời siêu tốc 0 MB RAM local | Free Tier API (Groq Terms of Use) |
+| MVSEP API (`mvsep.com`) | Tách giọng nói / khử nhiễu trước ASR | Free API Tier (MVSEP Terms) |
+| Ollama (`ollama.com`) | LLM cục bộ tùy chọn | MIT License |
