@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "S2T Call Recorder — Google Meet, Discord & Zoom",
+  "version": "1.0.0",
+  "description": "Thu âm cuộc gọi từ Google Meet, Discord, Zoom, Teams và gửi trực tiếp về kho ghi âm AI S2T để chép lời, tách người nói, dịch & tóm tắt.",
+  "permissions": ["tabCapture", "activeTab", "storage", "notifications"],
+  "host_permissions": [
+    "https://meet.google.com/*",
+    "https://discord.com/*",
+    "https://app.zoom.us/*",
+    "https://teams.microsoft.com/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": { "128": "s2t-logo.png" }
+  },
+  "icons": { "128": "s2t-logo.png" }
+}

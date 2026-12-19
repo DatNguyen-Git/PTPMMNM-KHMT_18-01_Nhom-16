@@ -180,6 +180,25 @@ def test_case6_multi_speaker_rename(rec_id: int) -> None:
         assert "[Sinh viên An]" in srt, f"Missing renamed speaker in SRT: {srt}"
     print("[PASS] Case 6: Multi-speaker diarization, batch speaker rename & speaker-labeled SRT export")
 
+
+def test_case7_translate_and_schedules(rec_id: int) -> None:
+    # 1. AI Translation (VI -> EN)
+    st_t, tr = http_json(f"{PHP_BASE}/api.php?action=translate&id={rec_id}", method="POST", payload={"target_lang": "en"})
+    assert st_t == 200 and tr.get("ok") and tr["data"].get("translated_text"), f"Translate failed: {st_t} {tr}"
+
+    # 2. Schedules CRUD
+    st_s, sc = http_json(
+        f"{PHP_BASE}/api.php?action=schedules",
+        method="POST",
+        payload={"title": "Họp Google Meet Nhóm 16", "platform": "Google Meet", "scheduled_at": "2026-12-20T09:00", "duration_min": 45},
+    )
+    assert st_s == 201 and sc.get("ok"), f"Schedule create failed: {st_s} {sc}"
+    sid = sc["data"]["id"]
+    st_l, lst = http_json(f"{PHP_BASE}/api.php?action=schedules")
+    assert st_l == 200 and sid in [x["id"] for x in lst["data"]]
+    http_json(f"{PHP_BASE}/api.php?action=schedule_delete&id={sid}", method="POST")
+    print(f"[PASS] Case 7: AI Translation ({tr['data'].get('provider')}) & Meeting Schedules CRUD")
+
 def main() -> int:
     test_health()
     id1 = test_case1_demo_an_anh_edit_and_search()
@@ -187,9 +206,10 @@ def main() -> int:
     id3 = test_case3_idempotent_retry_no_duplicate()
     test_case5_ai_summary_tags_sort_and_hybrid_search(id1)
     test_case6_multi_speaker_rename(id1)
+    test_case7_translate_and_schedules(id1)
     test_case4_delete_sync_public_audio_and_embed_search(id3)
     http_json(f"{PHP_BASE}/api.php?action=delete&id={id1}", method="POST")
-    print("\nALL 6 TOPIC 10 + AI + DIARIZATION E2E TESTS PASSED!")
+    print("\nALL 7 S2T v3.0 E2E TESTS PASSED!")
     return 0
 
 
