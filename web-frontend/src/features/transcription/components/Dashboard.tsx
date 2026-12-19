@@ -106,10 +106,31 @@ export function Dashboard() {
   // New topic quick input
   const [newTopicName, setNewTopicName] = useState("");
   const [organizing, setOrganizing] = useState(false);
+  const [transcribingId, setTranscribingId] = useState<number | null>(null);
 
   const showToast = (msg: string, err = false) => {
     setToast({ msg, err });
     window.setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleRetranscribe = async (id: number) => {
+    setTranscribingId(id);
+    showToast("Đang chạy ASR Transcript (chép lời & tách người nói)...");
+    try {
+      const res = await fetch(`/api.php?action=retry&id=${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: "{}",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Chép lời thất bại");
+      showToast("✅ Đã chép lời (Transcript) thành công!");
+      await loadRecordings();
+    } catch (e: any) {
+      showToast(e?.message || "Lỗi chạy Transcript", true);
+    } finally {
+      setTranscribingId(null);
+    }
   };
 
   const handleAiOrganize = async () => {
@@ -719,13 +740,25 @@ export function Dashboard() {
                       className="flex items-center justify-between pt-3 border-t border-border/60 gap-2"
                       onClick={(ev) => ev.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/audio/${rec.id}`)}
-                        className="s2t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
-                      >
-                        <Play className="h-3.5 w-3.5" /> Nghe &amp; Hiệu đính
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/audio/${rec.id}`)}
+                          className="s2t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+                        >
+                          <Play className="h-3.5 w-3.5" /> Nghe
+                        </button>
+                        <button
+                          type="button"
+                          disabled={transcribingId === rec.id}
+                          onClick={() => handleRetranscribe(rec.id)}
+                          title="Chạy AI Transcript (chép lời & tách người nói)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 cursor-pointer"
+                        >
+                          <AudioLines className="h-3.5 w-3.5" />
+                          {transcribingId === rec.id ? "Đang chép..." : "Transcript"}
+                        </button>
+                      </div>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
