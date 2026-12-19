@@ -19,3 +19,14 @@ Tài liệu này ghi nhận nguồn gốc, phiên bản, quyền sử dụng và
 ## 3. Chính sách an toàn tải lên trong ứng dụng
 - Người dùng bắt buộc tick xác nhận có sự đồng ý của người nói (`consent_confirmed = 1`) khi tải bản ghi lên.
 - Máy chủ PHP kiểm tra định dạng thực tế bằng `finfo_file()` (chỉ chấp nhận `audio/wav`, `audio/mpeg`, `audio/ogg`, `audio/flac`, `audio/mp4`, `audio/webm`) và giới hạn độ dài tối đa `MAX_AUDIO_DURATION_SEC` (mặc định `120` giây) và dung lượng `MAX_AUDIO_SIZE_MB` (mặc định `20 MB`).
+
+## 4. Dữ liệu giọng người thật công khai (v5.0.0 — Không dùng AI TTS)
+
+| Tệp | Nguồn & Dataset gốc | Thời lượng | Mục đích | Giấy phép |
+|---|---|---:|---|---|
+| `real_vi_fleurs_metro.wav` | Google FLEURS `vi_vn` (`vi_vn_0006.wav`, HuggingFace `FluidInference/fleurs-full`) | 22.56s | Mẫu giọng người thật Tiếng Việt chuẩn | CC-BY-4.0 |
+| `real_vi_fleurs_history.wav` | Google FLEURS `vi_vn` (`vi_vn_0009.wav`, HuggingFace `FluidInference/fleurs-full`) | 16.38s | Mẫu giọng người thật Tiếng Việt lịch sử | CC-BY-4.0 |
+| `real_en_fleurs_theories.wav` | Google FLEURS `en_us` (`en_us_0015.wav`, HuggingFace `FluidInference/fleurs-full`) | 15.56s | Mẫu giọng người thật Tiếng Anh học thuật | CC-BY-4.0 |
+| `real_noisy_wind.wav` | Microsoft DNS-Challenge Interspeech 2020 (`clnsp205_wind_407027_1_snr1_tl-24_fileid_170.wav`) | 10.00s | Kiểm thử lọc tiếng gió mạnh bằng DeepFilterNet3 | CC-BY-4.0 |
+| `real_noisy_fan.wav` | Microsoft DNS-Challenge Interspeech 2020 (`clnsp47_fan_out_83867_5_snr4_tl-34_fileid_277.wav`) | 10.00s | Kiểm thử lọc tiếng quạt nền bằng DeepFilterNet3 | CC-BY-4.0 |
+| `real_noisy_cafe.wav` | Microsoft DNS-Challenge Real Recordings (`ms_realrec_headset_cafe_spk1_1.wav`) | 11.08s | Kiểm thử giọng họp thực tế tại quán cà phê | CC-BY-4.0 |

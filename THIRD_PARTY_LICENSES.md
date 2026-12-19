@@ -55,3 +55,11 @@ Dự án tuân thủ đầy đủ kiểm kê **4 lớp giấy phép** theo yêu 
 
 ## Giao diện Frontend kế thừa trực tiếp (Upstream MIT UI)
 - **Scriberr Frontend (`web-frontend/`):** <https://github.com/rishikanthc/Scriberr> — **MIT License** (Copyright (c) Rishikanth Chigrupaati). Tích hợp nguyên bản giao diện React 19 + Tailwind CSS v4 + Radix UI + EmberPlayer và đấu nối qua PHP adapter `web-php/public/scriberr_api.php`.
+
+## v5.0.0 — Neural Speech Enhancement & Real Human Speech Datasets
+
+| Thành phần | Tác giả / Dự án | Giấy phép | Nguồn |
+|---|---|---|---|
+| **DeepFilterNet3** (`deep-filter` v0.5.6 static Rust binary) | Hendrik Schröter (`Rikorose/DeepFilterNet`) | MIT / Apache-2.0 | https://github.com/Rikorose/DeepFilterNet |
+| **Google FLEURS** (`vi_vn`, `en_us` real human speech) | Google Research | CC-BY-4.0 | https://huggingface.co/datasets/google/fleurs |
+| **Microsoft DNS-Challenge** (Interspeech 2020 real noisy recordings) | Microsoft Corporation | CC-BY-4.0 | https://github.com/microsoft/DNS-Challenge |
