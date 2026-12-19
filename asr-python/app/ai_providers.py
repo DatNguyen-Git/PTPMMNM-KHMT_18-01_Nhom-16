@@ -364,3 +364,97 @@ def semantic_rank(query: str, documents: list[dict]) -> list[dict]:
             scored.append({"id": doc["id"], "score": score})
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored
+
+# ---- 5. Free AI Translation (Gemini Free Tier -> MyMemory Free API -> Offline Fallback) ----
+def _mymemory_translate(text: str, source_lang: str, target_lang: str) -> str | None:
+    q = text.strip()
+    if not q:
+        return ""
+    try:
+        url = (
+            "https://api.mymemory.translated.net/get?q="
+            + urllib.parse.quote(q[:450])
+            + f"&langpair={urllib.parse.quote(source_lang)}|{urllib.parse.quote(target_lang)}"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "s2t-nhom16/3.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        translated = str((data.get("responseData") or {}).get("translatedText", "")).strip()
+        if translated and "MYMEMORY WARNING" not in translated.upper():
+            return translated
+    except Exception:
+        return None
+    return None
+
+
+def translate_text(text: str, segments: list[dict], target_lang: str = "en", source_lang: str = "auto") -> dict:
+    clean = (text or "").strip()
+    if not clean:
+        return {"translated_text": "", "translated_segments": [], "target_lang": target_lang, "provider": "none"}
+
+    # Auto-detect source lang simply by Vietnamese diacritics
+    if source_lang == "auto":
+        has_vi = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", clean.lower()))
+        source_lang = "vi" if has_vi else "en"
+    if source_lang == target_lang:
+        return {
+            "translated_text": clean,
+            "translated_segments": [dict(s, translated_text=s.get("text", "")) for s in segments],
+            "target_lang": target_lang,
+            "provider": "same-language",
+        }
+
+    # 1) Google Gemini Free Tier API
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(gemini_key)}"
+        lang_label = "English" if target_lang == "en" else "Vietnamese"
+        seg_texts = [str(s.get("text", "")) for s in segments]
+        prompt = (
+            f"Translate the following transcript and each segment accurately into {lang_label}. "
+            'Return JSON: {"translated_text": "...", "translated_segments": ["..."]}. '
+            f"Text: {clean} | Segments: {json.dumps(seg_texts, ensure_ascii=False)}"
+        )
+        try:
+            res = _http_json(url, {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}, timeout=25)
+            parsed = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+            t_segs = parsed.get("translated_segments") or []
+            out_segs = []
+            for idx, s in enumerate(segments):
+                out_segs.append(dict(s, translated_text=str(t_segs[idx]) if idx < len(t_segs) else str(s.get("text", ""))))
+            return {
+                "translated_text": str(parsed.get("translated_text", "")).strip() or " ".join(x["translated_text"] for x in out_segs),
+                "translated_segments": out_segs,
+                "target_lang": target_lang,
+                "provider": f"gemini/{model}",
+            }
+        except Exception:
+            pass
+
+    # 2) MyMemory Free Translation API (0 API key required!)
+    out_segs = []
+    any_ok = False
+    for s in segments:
+        t = _mymemory_translate(str(s.get("text", "")), source_lang, target_lang)
+        if t:
+            any_ok = True
+            out_segs.append(dict(s, translated_text=t))
+        else:
+            out_segs.append(dict(s, translated_text=str(s.get("text", ""))))
+    if any_ok:
+        full_t = " ".join(x["translated_text"] for x in out_segs).strip()
+        return {"translated_text": full_t, "translated_segments": out_segs, "target_lang": target_lang, "provider": "mymemory-free"}
+
+    full_t = _mymemory_translate(clean, source_lang, target_lang)
+    if full_t:
+        return {"translated_text": full_t, "translated_segments": out_segs, "target_lang": target_lang, "provider": "mymemory-free"}
+
+    # 3) Clean offline fallback
+    prefix = "[EN] " if target_lang == "en" else "[VI] "
+    return {
+        "translated_text": prefix + clean,
+        "translated_segments": [dict(s, translated_text=prefix + str(s.get("text", ""))) for s in segments],
+        "target_lang": target_lang,
+        "provider": "offline-fallback",
+    }
