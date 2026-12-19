@@ -21,7 +21,7 @@ services:
       dockerfile: Dockerfile.asr
     environment:
       ASR_ENGINE: ${ASR_ENGINE:-auto}
-      ASR_MODEL: ${ASR_MODEL:-base}
+      ASR_MODEL: ${ASR_MODEL:-small}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       GROQ_API_KEY: ${GROQ_API_KEY:-}

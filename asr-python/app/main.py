@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 import time
@@ -56,7 +57,7 @@ def _get_whisper_model():
     global _WHISPER_MODEL
     if _WHISPER_MODEL is None:
         from faster_whisper import WhisperModel
-        model_name = os.environ.get("ASR_MODEL", "base").strip()
+        model_name = os.environ.get("ASR_MODEL", "small").strip()
         _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
     return _WHISPER_MODEL
 
@@ -120,7 +121,7 @@ def health() -> dict:
         "status": "ok",
         "version": "1.1.0",
         "engine": _active_engine(),
-        "model": os.environ.get("ASR_MODEL", "base"),
+        "model": os.environ.get("ASR_MODEL", "small"),
         "device": "cpu",
         "free_apis": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
@@ -175,42 +176,7 @@ async def transcribe(
         elif engine == "gemini":
             result = transcribe_gemini_audio(denoised_path, language)
         elif engine == "faster-whisper":
-            model = _get_whisper_model()
-            # Auto-detect language (Vietnamese, English, 99+ languages) so English/noisy files never get forced to wrong lang
-            req_lang = None if (not language or language.lower() in ("auto", "vi")) else language
-            segments_iter, info = model.transcribe(
-                str(denoised_path),
-                language=req_lang,
-                beam_size=3,
-                vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 400},
-            )
-            segs = []
-            parts = []
-            for idx_s, s in enumerate(segments_iter):
-                txt = s.text.strip()
-                if txt:
-                    segs.append({
-                        "start": round(float(s.start), 2),
-                        "end": round(float(s.end), 2),
-                        "text": txt,
-                    })
-                    parts.append(txt)
-            # If VAD filtered everything out on a very noisy clip, retry without VAD filter
-            if not segs:
-                segments_iter2, info = model.transcribe(str(denoised_path), language=req_lang, beam_size=3, vad_filter=False)
-                for s in segments_iter2:
-                    txt = s.text.strip()
-                    if txt:
-                        segs.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "text": txt})
-                        parts.append(txt)
-            det_lang = getattr(info, "language", "auto") or "auto"
-            result = {
-                "text": " ".join(parts).strip(),
-                "segments": segs,
-                "duration_sec": round(float(getattr(info, "duration", dur) or dur), 2),
-                "model": f"faster-whisper/{os.environ.get('ASR_MODEL', 'base')}-int8 ({det_lang})",
-            }
+            result = await asyncio.to_thread(_run_faster_whisper_sync, denoised_path, language, dur)
 
         if result is None:
             result = _mock_transcribe(orig_name, dur)
@@ -509,6 +475,120 @@ def import_youtube(req: YouTubeImportRequest) -> dict:
 
 import re as _re
 import unicodedata as _unicodedata
+
+
+
+def _clean_sentence_text(text: str) -> str:
+    t = _re.sub(r"\s+", " ", (text or "").strip())
+    t = _re.sub(r"\s+([,.!?;:…])", r"\1", t)
+    if t and t[0].islower():
+        t = t[0].upper() + t[1:]
+    return t
+
+
+def _regroup_words_into_sentences(raw_segments: list) -> list[dict]:
+    """Regroup faster-whisper word_timestamps into clean, properly punctuated sentences (WhisperX/Scriberr style)."""
+    words: list[dict] = []
+    for seg in raw_segments:
+        seg_words = getattr(seg, "words", None) or []
+        if seg_words:
+            for w in seg_words:
+                wt = str(getattr(w, "word", "") or "").strip()
+                if not wt:
+                    continue
+                words.append({
+                    "word": wt,
+                    "start": float(getattr(w, "start", seg.start) or seg.start),
+                    "end": float(getattr(w, "end", seg.end) or seg.end),
+                })
+        else:
+            txt = str(getattr(seg, "text", "") or "").strip()
+            if txt:
+                words.append({"word": txt, "start": float(seg.start), "end": float(seg.end)})
+
+    if not words:
+        return []
+
+    sentences: list[dict] = []
+    buf: list[dict] = []
+
+    def flush():
+        if not buf:
+            return
+        joined = _clean_sentence_text(" ".join(x["word"] for x in buf))
+        if joined:
+            sentences.append({
+                "start": round(buf[0]["start"], 2),
+                "end": round(buf[-1]["end"], 2),
+                "text": joined,
+            })
+        buf.clear()
+
+    for i, w in enumerate(words):
+        if buf:
+            gap = w["start"] - buf[-1]["end"]
+            # Break on clear pause (>= 0.8s) if buffer already has a meaningful phrase
+            if gap >= 0.8 and len(buf) >= 5:
+                flush()
+        buf.append(w)
+        wt = w["word"]
+        is_terminal = wt.endswith((".", "?", "!", "…"))
+        is_clause = wt.endswith((",", ";", ":"))
+        remaining = len(words) - 1 - i
+
+        # Break on terminal punctuation (avoiding 1-2 word trailing orphans)
+        if is_terminal and len(buf) >= 3 and remaining != 1:
+            flush()
+        # Break long sentences cleanly at clause boundary (comma/semicolon)
+        elif is_clause and len(buf) >= 16 and remaining >= 4:
+            flush()
+        # Hard wrap only if an unpunctuated monologue exceeds 26 words
+        elif len(buf) >= 26 and remaining >= 4:
+            flush()
+
+    flush()
+    return sentences
+
+
+
+def _run_faster_whisper_sync(denoised_path: Path, language: str, dur: float) -> dict:
+    model = _get_whisper_model()
+    req_lang = None if (not language or language.lower() in ("auto", "vi")) else language
+    segments_iter, info = model.transcribe(
+        str(denoised_path),
+        language=req_lang,
+        beam_size=5,
+        best_of=5,
+        temperature=0.0,
+        word_timestamps=True,
+        condition_on_previous_text=True,
+        vad_filter=True,
+        vad_parameters={
+            "threshold": 0.35,
+            "min_silence_duration_ms": 600,
+            "speech_pad_ms": 400,
+        },
+    )
+    raw_segs = list(segments_iter)
+    if not raw_segs:
+        segments_iter2, info = model.transcribe(
+            str(denoised_path),
+            language=req_lang,
+            beam_size=5,
+            temperature=0.0,
+            word_timestamps=True,
+            vad_filter=False,
+        )
+        raw_segs = list(segments_iter2)
+    segs = _regroup_words_into_sentences(raw_segs)
+    parts = [s["text"] for s in segs if s.get("text")]
+    det_lang = getattr(info, "language", "auto") or "auto"
+    return {
+        "text": " ".join(parts).strip(),
+        "segments": segs,
+        "duration_sec": round(float(getattr(info, "duration", dur) or dur), 2),
+        "model": f"faster-whisper/{os.environ.get('ASR_MODEL', 'small')}-int8 ({det_lang})",
+    }
 
 
 def _extract_youtube_id(url: str) -> str:
