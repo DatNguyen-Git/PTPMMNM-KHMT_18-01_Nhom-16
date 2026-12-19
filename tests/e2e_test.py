@@ -158,15 +158,38 @@ def test_case5_ai_summary_tags_sort_and_hybrid_search(rec_id: int) -> None:
     print(f"[PASS] Case 5: AI Summary, Smart Tags ({rec['ai_tags'][:3]}), Sort & Hybrid Semantic Search")
 
 
+
+def test_case6_multi_speaker_rename(rec_id: int) -> None:
+    st, rec_res = http_json(f"{PHP_BASE}/api.php?action=recording&id={rec_id}")
+    assert st == 200 and rec_res.get("ok")
+    segs = rec_res["data"]["segments"]
+    speakers = {s.get("speaker") for s in segs}
+    assert "Người nói 1" in speakers and "Người nói 2" in speakers, f"Expected 2 speakers, got {segs}"
+
+    st_r, renamed = http_json(
+        f"{PHP_BASE}/api.php?action=rename_speaker&id={rec_id}",
+        method="POST",
+        payload={"old_speaker": "Người nói 2", "new_speaker": "Sinh viên An"},
+    )
+    assert st_r == 200 and renamed.get("ok")
+    new_speakers = {s.get("speaker") for s in renamed["data"]["segments"]}
+    assert "Sinh viên An" in new_speakers and "Người nói 2" not in new_speakers
+
+    with urllib.request.urlopen(f"{PHP_BASE}/api.php?action=export&id={rec_id}&format=srt", timeout=10) as resp:
+        srt = resp.read().decode("utf-8")
+        assert "[Sinh viên An]" in srt, f"Missing renamed speaker in SRT: {srt}"
+    print("[PASS] Case 6: Multi-speaker diarization, batch speaker rename & speaker-labeled SRT export")
+
 def main() -> int:
     test_health()
     id1 = test_case1_demo_an_anh_edit_and_search()
     test_case2_invalid_audio_rejected()
     id3 = test_case3_idempotent_retry_no_duplicate()
     test_case5_ai_summary_tags_sort_and_hybrid_search(id1)
+    test_case6_multi_speaker_rename(id1)
     test_case4_delete_sync_public_audio_and_embed_search(id3)
     http_json(f"{PHP_BASE}/api.php?action=delete&id={id1}", method="POST")
-    print("\nALL 5 TOPIC 10 + AI E2E TESTS PASSED!")
+    print("\nALL 6 TOPIC 10 + AI + DIARIZATION E2E TESTS PASSED!")
     return 0
 
 
