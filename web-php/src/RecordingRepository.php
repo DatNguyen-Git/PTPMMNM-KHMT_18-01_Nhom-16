@@ -173,6 +173,30 @@ final class RecordingRepository
     }
 
 
+    public static function updateSegment(int $id, int $index, string $newText): ?array
+    {
+        self::ensureAiColumns();
+        $rec = self::find($id);
+        if (!$rec) {
+            return null;
+        }
+        $segs = $rec['segments'];
+        if (!isset($segs[$index])) {
+            throw new InvalidArgumentException('Không tìm thấy phân đoạn #' . $index);
+        }
+        $segs[$index]['text'] = trim($newText);
+        $fullText = trim(implode(' ', array_map(fn($s) => trim((string)($s['text'] ?? '')), $segs)));
+        $stmt = Database::pdo()->prepare(
+            'UPDATE recordings SET segments_json = :segs, edited_transcript = :edited, transcript_edited_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = :id'
+        );
+        $stmt->execute([
+            ':segs' => json_encode($segs, JSON_UNESCAPED_UNICODE),
+            ':edited' => $fullText,
+            ':id' => $id,
+        ]);
+        return self::find($id);
+    }
+
     public static function renameSpeaker(int $id, string $oldSpeaker, string $newSpeaker): ?array
     {
         self::ensureAiColumns();
