@@ -1,4 +1,4 @@
--- PostgreSQL schema for Topic 10: Voice Archive with Transcription & Full-Text Search
+-- PostgreSQL schema for Topic 10: Voice Archive with Transcription, AI Insights & Full-Text Search
 CREATE EXTENSION IF NOT EXISTS unaccent;
 
 CREATE OR REPLACE FUNCTION immutable_unaccent(text)
@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS recordings (
     segments_json TEXT NOT NULL DEFAULT '[]',
     asr_model VARCHAR(100) NOT NULL DEFAULT '',
     asr_latency_ms INTEGER NOT NULL DEFAULT 0,
+    ai_summary TEXT NOT NULL DEFAULT '',
+    ai_tags TEXT NOT NULL DEFAULT '',
+    ai_provider VARCHAR(80) NOT NULL DEFAULT '',
+    denoise_applied BOOLEAN NOT NULL DEFAULT FALSE,
     transcript_edited_at TIMESTAMP NULL,
     transcript_tsv tsvector,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -52,8 +56,10 @@ BEGIN
     NEW.transcript_tsv :=
         setweight(to_tsvector('simple', COALESCE(NEW.title, '')), 'A') ||
         setweight(to_tsvector('simple', immutable_unaccent(COALESCE(NEW.title, ''))), 'A') ||
+        setweight(to_tsvector('simple', COALESCE(NEW.ai_tags, '')), 'A') ||
         setweight(to_tsvector('simple', effective_text), 'B') ||
-        setweight(to_tsvector('simple', immutable_unaccent(effective_text)), 'B');
+        setweight(to_tsvector('simple', immutable_unaccent(effective_text)), 'B') ||
+        setweight(to_tsvector('simple', COALESCE(NEW.ai_summary, '')), 'C');
     NEW.updated_at := CURRENT_TIMESTAMP;
     RETURN NEW;
 END;

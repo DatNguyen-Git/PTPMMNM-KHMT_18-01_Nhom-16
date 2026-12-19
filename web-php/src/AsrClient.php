@@ -5,12 +5,13 @@ require_once __DIR__ . '/Config.php';
 
 final class AsrClient
 {
-    /**
-     * Call Python FastAPI ASR service over HTTP/JSON multipart upload.
-     * @return array{ok:bool, text?:string, segments?:array, duration_sec?:float, model?:string, latency_ms?:int, error?:string}
-     */
-    public static function transcribe(string $filePath, string $originalFilename, int $recordingId, ?string $simulateError = null): array
-    {
+    public static function transcribe(
+        string $filePath,
+        string $originalFilename,
+        int $recordingId,
+        ?string $simulateError = null,
+        bool $denoise = false
+    ): array {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/transcribe';
         $timeout = max(2, Config::getInt('ASR_TIMEOUT_SECONDS', 30));
 
@@ -19,9 +20,57 @@ final class AsrClient
         }
 
         if (function_exists('curl_init')) {
-            return self::sendWithCurl($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError);
+            return self::sendWithCurl($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise);
         }
-        return self::sendWithStreams($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError);
+        return self::sendWithStreams($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise);
+    }
+
+    public static function analyze(string $text, array $topicNames = []): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/analyze';
+        return self::postJson($url, ['text' => $text, 'topics' => array_values($topicNames)], 20);
+    }
+
+    public static function semanticRank(string $query, array $documents): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/semantic-search';
+        return self::postJson($url, ['query' => $query, 'documents' => $documents], 10);
+    }
+
+    private static function postJson(string $url, array $payload, int $timeout): array
+    {
+        $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_CONNECTTIMEOUT => min(5, $timeout),
+            ]);
+            $raw = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            $json = is_string($raw) ? json_decode($raw, true) : null;
+            if ($code >= 200 && $code < 300 && is_array($json)) {
+                return ['ok' => true, 'data' => $json];
+            }
+            return ['ok' => false, 'error' => 'AI service unavailable'];
+        }
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/json\r\n",
+                'content' => $body,
+                'timeout' => $timeout,
+                'ignore_errors' => true,
+            ],
+        ]);
+        $raw = @file_get_contents($url, false, $ctx);
+        $json = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($json) ? ['ok' => true, 'data' => $json] : ['ok' => false, 'error' => 'AI service unavailable'];
     }
 
     private static function sendWithCurl(
@@ -30,7 +79,8 @@ final class AsrClient
         string $filePath,
         string $originalFilename,
         int $recordingId,
-        ?string $simulateError
+        ?string $simulateError,
+        bool $denoise
     ): array {
         $ch = curl_init($url);
         $postFields = [
@@ -40,6 +90,9 @@ final class AsrClient
         ];
         if ($simulateError !== null && $simulateError !== '') {
             $postFields['simulate_error'] = $simulateError;
+        }
+        if ($denoise) {
+            $postFields['denoise'] = '1';
         }
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -66,7 +119,8 @@ final class AsrClient
         string $filePath,
         string $originalFilename,
         int $recordingId,
-        ?string $simulateError
+        ?string $simulateError,
+        bool $denoise
     ): array {
         $boundary = '----Nhom16Asr' . bin2hex(random_bytes(8));
         $eol = "\r\n";
@@ -74,6 +128,9 @@ final class AsrClient
         $fields = ['recording_id' => (string)$recordingId, 'language' => 'vi'];
         if ($simulateError !== null && $simulateError !== '') {
             $fields['simulate_error'] = $simulateError;
+        }
+        if ($denoise) {
+            $fields['denoise'] = '1';
         }
         foreach ($fields as $name => $val) {
             $body .= "--{$boundary}{$eol}Content-Disposition: form-data; name=\"{$name}\"{$eol}{$eol}{$val}{$eol}";
@@ -117,6 +174,7 @@ final class AsrClient
             'duration_sec' => (float)($json['duration_sec'] ?? 0),
             'model' => (string)($json['model'] ?? 'unknown'),
             'latency_ms' => (int)($json['latency_ms'] ?? 0),
+            'denoise_applied' => (bool)($json['denoise_applied'] ?? false),
         ];
     }
 }
