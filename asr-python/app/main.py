@@ -55,7 +55,7 @@ def _get_whisper_model():
     global _WHISPER_MODEL
     if _WHISPER_MODEL is None:
         from faster_whisper import WhisperModel
-        model_name = os.environ.get("ASR_MODEL", "tiny").strip()
+        model_name = os.environ.get("ASR_MODEL", "base").strip()
         _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
     return _WHISPER_MODEL
 
@@ -119,7 +119,7 @@ def health() -> dict:
         "status": "ok",
         "version": "1.1.0",
         "engine": _active_engine(),
-        "model": os.environ.get("ASR_MODEL", "tiny"),
+        "model": os.environ.get("ASR_MODEL", "base"),
         "device": "cpu",
         "free_apis": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
@@ -175,19 +175,40 @@ async def transcribe(
             result = transcribe_gemini_audio(denoised_path, language)
         elif engine == "faster-whisper":
             model = _get_whisper_model()
-            segments_iter, info = model.transcribe(str(denoised_path), language=language, vad_filter=True)
+            # Auto-detect language (Vietnamese, English, 99+ languages) so English/noisy files never get forced to wrong lang
+            req_lang = None if (not language or language.lower() in ("auto", "vi")) else language
+            segments_iter, info = model.transcribe(
+                str(denoised_path),
+                language=req_lang,
+                beam_size=3,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 400},
+            )
             segs = []
             parts = []
-            for s in segments_iter:
+            for idx_s, s in enumerate(segments_iter):
                 txt = s.text.strip()
                 if txt:
-                    segs.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "text": txt})
+                    segs.append({
+                        "start": round(float(s.start), 2),
+                        "end": round(float(s.end), 2),
+                        "text": txt,
+                    })
                     parts.append(txt)
+            # If VAD filtered everything out on a very noisy clip, retry without VAD filter
+            if not segs:
+                segments_iter2, info = model.transcribe(str(denoised_path), language=req_lang, beam_size=3, vad_filter=False)
+                for s in segments_iter2:
+                    txt = s.text.strip()
+                    if txt:
+                        segs.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "text": txt})
+                        parts.append(txt)
+            det_lang = getattr(info, "language", "auto") or "auto"
             result = {
                 "text": " ".join(parts).strip(),
                 "segments": segs,
                 "duration_sec": round(float(getattr(info, "duration", dur) or dur), 2),
-                "model": f"faster-whisper/{os.environ.get('ASR_MODEL', 'tiny')}-int8",
+                "model": f"faster-whisper/{os.environ.get('ASR_MODEL', 'base')}-int8 ({det_lang})",
             }
 
         if result is None:
