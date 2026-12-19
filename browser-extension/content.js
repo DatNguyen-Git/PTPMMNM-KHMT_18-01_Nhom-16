@@ -17,6 +17,8 @@
   let liveLines = [];
   let recognition = null;
   let listening = false;
+  let wantListening = false;
+  let lastYtCap = '';
   let startedAt = Date.now();
 
   try {
@@ -59,7 +61,7 @@
   );
 
   // Header
-  const hdr = el("div", "background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;");
+  const hdr = el("div", "background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;cursor:move;user-select:none;");
   const hdrTitle = el("div", "font-weight:800;font-size:13px;color:#fff;", "S2T — Transcript Nổi & Bắt m3u8/Audio");
   const closeBtn = el("button", "background:rgba(15,23,42,.38);color:#fff;border:none;border-radius:8px;padding:3px 9px;cursor:pointer;font-size:12px;font-weight:700;", "Đóng");
   closeBtn.type = "button";
@@ -97,6 +99,41 @@
   panel.append(hdr, bar, liveBox, streamsWrap);
   host.append(panel, fab);
   document.documentElement.appendChild(host);
+
+  // Make floating window draggable by its gradient header
+  let dragging = false, dragOx = 0, dragOy = 0;
+  hdr.addEventListener("mousedown", (e) => {
+    if (e.target === closeBtn) return;
+    dragging = true;
+    const rect = host.getBoundingClientRect();
+    dragOx = e.clientX - rect.left;
+    dragOy = e.clientY - rect.top;
+    host.style.right = "auto";
+    host.style.bottom = "auto";
+    host.style.left = rect.left + "px";
+    host.style.top = rect.top + "px";
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    host.style.left = Math.max(8, Math.min(window.innerWidth - 120, e.clientX - dragOx)) + "px";
+    host.style.top = Math.max(8, Math.min(window.innerHeight - 80, e.clientY - dragOy)) + "px";
+  });
+  window.addEventListener("mouseup", () => { dragging = false; });
+
+  // Also capture YouTube live captions (.ytp-caption-segment) when watching with headphones!
+  setInterval(() => {
+    if (!wantListening) return;
+    const ytNodes = document.querySelectorAll(".ytp-caption-segment");
+    if (ytNodes.length > 0) {
+      const cap = Array.from(ytNodes).map((n) => (n.textContent || "").trim()).filter(Boolean).join(" ").trim();
+      if (cap && cap !== lastYtCap) {
+        lastYtCap = cap;
+        const sec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+        liveLines.push({ start: Math.max(0, sec - 2), end: sec, speaker: "YouTube Sub", text: cap });
+        renderLiveLines();
+      }
+    }
+  }, 1200);
 
   function renderStreams() {
     badgeEl.textContent = String(detectedStreams.length);
@@ -157,6 +194,7 @@
   }
 
   function stopRec() {
+    wantListening = false;
     try { recognition?.stop(); } catch {}
     recognition = null;
     listening = false;
@@ -189,10 +227,17 @@
       }
       renderLiveLines(interim.trim());
     };
-    sr.onend = () => { listening = false; recBtn.textContent = "🎙 Bật Transcript"; };
+    sr.onend = () => {
+      listening = false;
+      if (wantListening) {
+        setTimeout(() => { if (wantListening) { try { sr.start(); listening = true; } catch {} } }, 350);
+      } else {
+        recBtn.textContent = "🎙 Bật Transcript";
+      }
+    };
+    wantListening = true;
     recognition = sr;
-    sr.start();
-    listening = true;
+    try { sr.start(); listening = true; } catch { listening = true; }
     recBtn.textContent = "⏹ Dừng";
     renderLiveLines();
   }
