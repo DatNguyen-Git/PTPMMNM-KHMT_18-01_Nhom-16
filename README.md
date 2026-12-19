@@ -169,3 +169,18 @@ Nhóm nhận bàn giao có thể chạy thử đầu ra tái sử dụng độc 
 - **Cấu trúc Request/Response PHP ↔ Python (kèm ví dụ `curl` & JSON):** Xem [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
 - **Phân công đều 3 thành viên (`@ngovanh190806`, `@DatNguyen-Git`, `@Tuan-Vu-1801`):** Xem [`docs/TEAM_SPLIT.md`](docs/TEAM_SPLIT.md).
 - **Quy trình Issue → Branch → PR → Review → Release:** Xem [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## 8. Nâng cấp AI v1.1 (Dịch ngược từ Speakr / Scriberr / OpenTranscribe & Tích hợp Free APIs)
+
+Bản phát hành **`v1.1.0`** giữ nguyên 100% chuẩn Đề tài 10 đồng thời tích hợp thêm các tính năng AI & UX hiện đại nhưng **siêu nhẹ, không cần GPU, chạy được trên mọi máy**:
+
+- **Dịch ngược các mẫu thiết kế tốt nhất (2025–2026):**
+  - Từ **[Speakr](https://github.com/murtaza-nasir/speakr):** Smart Tags tự động gắn thẻ bấm lọc 1 chạm, tóm tắt AI & gợi ý chủ đề.
+  - Từ **[Scriberr](https://github.com/rishikanthc/Scriberr):** Thanh sóng âm tương tác (**HTML5 Canvas Waveform**, click-to-seek trực tiếp không cần build npm).
+  - Từ **[OpenTranscribe](https://github.com/attevon-llc/OpenTranscribe):** Ghi âm trực tiếp từ Micro trình duyệt (`MediaRecorder`), tìm kiếm lai (**Hybrid Keyword + Semantic Search**) và lọc/sắp xếp đa tiêu chí.
+- **Tích hợp Free APIs (tùy chọn trong `.env` — để trống vẫn chạy 100% Offline 0 đồng!):**
+  - **Google Gemini Free Tier (`GEMINI_API_KEY`):** Tóm tắt tiếng Việt, sinh Smart Tags, phân loại chủ đề (`gemini-2.5-flash`) và tùy chọn chép lời đa phương thức.
+  - **Groq Whisper Free Tier (`GROQ_API_KEY`):** Chép lời đám mây siêu tốc (`whisper-large-v3-turbo`, tốn **0 MB RAM máy local**).
+  - **MVSEP Free Vocal Isolation (`MVSEP_API_KEY`):** Khử nhiễu / tách giọng nói khỏi tạp âm trước khi chép lời (`denoise=1`).
+  - **Ollama cục bộ (`OLLAMA_URL`):** Tóm tắt/gắn thẻ riêng tư hoàn toàn trên máy.
+  - **Offline-First Vietnamese NLP (mặc định khi không điền key):** Tóm tắt trích rút tiếng Việt + trích xuất Smart Tags + xếp hạng ngữ nghĩa TF-IDF/n-gram chạy <5ms trên mọi máy CPU yếu.

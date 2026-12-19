@@ -5,15 +5,15 @@ declare(strict_types=1);
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kho ghi âm có chép lời &amp; tra cứu — Nhóm 16</title>
+  <title>Kho ghi âm AI — Chép lời, Tóm tắt &amp; Tra cứu (Nhóm 16)</title>
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div>
-        <h1>Kho ghi âm có chép lời &amp; tra cứu</h1>
-        <p class="subtitle">Đề tài 10 — PTPMMNM KHMT 18-01 (Nhóm 16) · PHP + PostgreSQL/SQLite + Python ASR</p>
+        <h1>Kho ghi âm AI — Chép lời, Tóm tắt &amp; Tra cứu</h1>
+        <p class="subtitle">Đề tài 10 (v1.1) — Nhóm 16 · PHP + PostgreSQL/SQLite + Python ASR &amp; AI (Gemini / Groq / MVSEP / Offline)</p>
       </div>
       <div class="role-box">
         <label for="roleSelect">Vai trò:</label>
@@ -30,9 +30,9 @@ declare(strict_types=1);
     <div id="globalStatus" class="status-banner" role="status" aria-live="polite" hidden></div>
 
     <div class="grid-top">
-      <!-- Upload & Topic Management -->
+      <!-- Upload, Browser Mic & Topic Management -->
       <section class="card" aria-labelledby="uploadHeading">
-        <h2 id="uploadHeading">1. Tải ghi âm &amp; Tạo lời chép</h2>
+        <h2 id="uploadHeading">1. Tải ghi âm / Thu trực tiếp &amp; Chép lời AI</h2>
         <form id="uploadForm" enctype="multipart/form-data">
           <div class="form-row">
             <label for="recTitle">Tên bản ghi *</label>
@@ -54,7 +54,15 @@ declare(strict_types=1);
           </div>
           <div class="form-row">
             <label for="recFile">Tệp âm thanh (WAV, MP3, OGG, FLAC, M4A, WEBM · ≤ 120s) *</label>
-            <input id="recFile" name="audio" type="file" accept="audio/*" required>
+            <div class="mic-row">
+              <input id="recFile" name="audio" type="file" accept="audio/*" required>
+              <button type="button" id="micBtn" class="btn btn-secondary" title="Ghi âm trực tiếp từ Micro trình duyệt">🎙 Thu âm</button>
+            </div>
+            <small id="micStatus" class="muted"></small>
+          </div>
+          <div class="form-row checkbox-row">
+            <input id="recDenoise" name="denoise" type="checkbox" value="1">
+            <label for="recDenoise">Khử nhiễu &amp; tách giọng nói trước khi chép lời (MVSEP Free API nếu đã cấu hình key)</label>
           </div>
           <div class="form-row checkbox-row">
             <input id="recConsent" name="consent_confirmed" type="checkbox" value="1" required>
@@ -71,7 +79,7 @@ declare(strict_types=1);
               </select>
             </div>
           </details>
-          <button type="submit" id="uploadBtn" class="btn btn-primary">Tải lên &amp; Chép lời</button>
+          <button type="submit" id="uploadBtn" class="btn btn-primary">Tải lên, Chép lời &amp; Phân tích AI</button>
         </form>
 
         <hr>
@@ -83,32 +91,52 @@ declare(strict_types=1);
         </form>
       </section>
 
-      <!-- Search & Recording List -->
+      <!-- Hybrid Search, Smart Filters & Sort -->
       <section class="card" aria-labelledby="searchHeading">
-        <h2 id="searchHeading">2. Tra cứu &amp; Danh sách bản ghi</h2>
+        <h2 id="searchHeading">2. Tra cứu thông minh, Lọc thẻ AI &amp; Sắp xếp</h2>
         <form id="searchForm" class="search-bar">
-          <label class="sr-only" for="searchInput">Từ khóa trong lời chép</label>
-          <input id="searchInput" type="search" placeholder="Tìm theo từ trong lời chép (nhấn / để nhập nhanh)...">
-          <label class="sr-only" for="filterTopic">Lọc theo chủ đề</label>
-          <select id="filterTopic">
-            <option value="">Tất cả chủ đề</option>
+          <label class="sr-only" for="searchInput">Từ khóa hoặc câu hỏi tra cứu</label>
+          <input id="searchInput" type="search" placeholder="Tìm từ khóa hoặc hỏi ngữ nghĩa (nhấn / để nhập nhanh)...">
+          <label class="sr-only" for="searchMode">Chế độ tìm kiếm</label>
+          <select id="searchMode" title="Chế độ tìm kiếm">
+            <option value="hybrid" selected>AI Hybrid (Từ khóa + Ngữ nghĩa)</option>
+            <option value="keyword">Từ khóa chính xác</option>
           </select>
           <button type="submit" class="btn btn-primary">Tìm</button>
         </form>
+        <div class="filter-bar">
+          <select id="filterTopic" aria-label="Lọc theo chủ đề">
+            <option value="">Tất cả chủ đề</option>
+          </select>
+          <select id="filterStatus" aria-label="Lọc theo trạng thái">
+            <option value="">Mọi trạng thái</option>
+            <option value="done">Xong</option>
+            <option value="error">Lỗi</option>
+            <option value="processing">Đang xử lý</option>
+          </select>
+          <select id="sortSelect" aria-label="Sắp xếp kết quả">
+            <option value="newest" selected>Sắp xếp: Mới nhất</option>
+            <option value="oldest">Cũ nhất</option>
+            <option value="duration_desc">Thời lượng giảm dần</option>
+            <option value="duration_asc">Thời lượng tăng dần</option>
+            <option value="title_asc">Tên A → Z</option>
+          </select>
+          <input id="filterTag" type="text" placeholder="Lọc thẻ AI..." aria-label="Lọc theo thẻ AI">
+        </div>
         <p id="searchMeta" class="muted" aria-live="polite"></p>
         <ul id="recordingList" class="recording-list" aria-label="Danh sách kết quả bản ghi"></ul>
       </section>
     </div>
 
-    <!-- Same-screen Audio Player + Transcript Editor Workspace -->
+    <!-- Same-screen Waveform Audio Player + AI Insights + Transcript Editor -->
     <section id="workspaceCard" class="card workspace" aria-labelledby="workspaceHeading">
       <div class="workspace-header">
-        <h2 id="workspaceHeading">3. Nghe &amp; Hiệu đính lời chép (cùng màn hình)</h2>
+        <h2 id="workspaceHeading">3. Nghe Waveform, Phân tích AI &amp; Hiệu đính lời chép</h2>
         <span id="wsStatusBadge" class="badge" hidden></span>
       </div>
 
       <div id="wsEmpty" class="empty-state">
-        Chọn một bản ghi từ danh sách bên trên (hoặc mở từ trang tra cứu độc lập) để nghe và hiệu đính lời chép.
+        Chọn một bản ghi từ danh sách bên trên (hoặc mở từ trang tra cứu độc lập) để nghe waveform, xem tóm tắt AI và hiệu đính lời chép.
       </div>
 
       <div id="wsContent" hidden>
@@ -116,8 +144,20 @@ declare(strict_types=1);
           <div class="ws-audio-col">
             <h3 id="wsTitle"></h3>
             <p id="wsMeta" class="muted"></p>
+            <canvas id="waveformCanvas" class="waveform-canvas" width="520" height="72" title="Bấm trực tiếp lên sóng âm để tua"></canvas>
             <audio id="wsAudio" controls preload="metadata" class="audio-player"></audio>
-            <p class="hint">Phím tắt: <kbd>Space</kbd> phát/tạm dừng (khi ngoài ô nhập), <kbd>Ctrl+S</kbd> lưu lời chép, <kbd>/</kbd> tìm kiếm.</p>
+            <p class="hint">Phím tắt: <kbd>Space</kbd> phát/tạm dừng, <kbd>Ctrl+S</kbd> lưu lời chép, <kbd>/</kbd> tìm kiếm. Bấm lên sóng âm để tua.</p>
+
+            <!-- AI Insights Box (Speakr / Scriberr inspired) -->
+            <div class="ai-box" aria-live="polite">
+              <div class="ai-box-head">
+                <strong>✨ Tóm tắt &amp; Smart Tags AI</strong>
+                <span id="wsAiProvider" class="muted"></span>
+              </div>
+              <p id="wsAiSummary" class="ai-summary">Chưa có tóm tắt AI.</p>
+              <div id="wsAiTags" class="tag-chips"></div>
+              <button type="button" id="analyzeBtn" class="btn btn-secondary btn-sm">Phân tích AI lại (Tóm tắt &amp; Gắn thẻ)</button>
+            </div>
 
             <div id="wsErrorBox" class="error-box" hidden>
               <p id="wsErrorText"></p>
@@ -153,13 +193,17 @@ declare(strict_types=1);
                 </div>
               </div>
               <div class="form-row">
+                <label for="editTags">Thẻ phân loại (Smart Tags, ngăn cách bởi dấu phẩy)</label>
+                <input id="editTags" type="text" placeholder="VD: An, PostgreSQL, FastAPI">
+              </div>
+              <div class="form-row">
                 <label for="editTranscript">Nội dung lời chép (hiệu đính trực tiếp &amp; cập nhật chỉ mục ngay)</label>
                 <textarea id="editTranscript" rows="7" placeholder="Nhập hoặc sửa lời chép tại đây..."></textarea>
               </div>
               <p id="wsEditedAt" class="muted"></p>
               <div class="btn-row">
                 <button type="submit" id="saveTranscriptBtn" class="btn btn-primary">Lưu lời chép</button>
-                <button type="button" id="copyBtn" class="btn btn-secondary">Sao chép lời chép</button>
+                <button type="button" id="copyBtn" class="btn btn-secondary">Sao chép</button>
                 <a id="downloadTxtBtn" class="btn btn-secondary" href="#" download>Tải .TXT</a>
                 <a id="downloadSrtBtn" class="btn btn-secondary" href="#" download>Tải .SRT</a>
                 <button type="button" id="deleteBtn" class="btn btn-danger">Gỡ bản ghi</button>
@@ -172,7 +216,7 @@ declare(strict_types=1);
   </main>
 
   <footer class="footer container">
-    <p>Nhóm 16 · PTPMMNM KHMT 18-01 · MIT License · <a href="http://127.0.0.1:8002" target="_blank" rel="noopener">Mở trang tra cứu nhúng độc lập (embed-demo)</a></p>
+    <p>Nhóm 16 · PTPMMNM KHMT 18-01 · v1.1 (AI + Waveform + Free APIs) · MIT License · <a href="http://127.0.0.1:8002" target="_blank" rel="noopener">Mở trang tra cứu độc lập (embed-demo)</a></p>
   </footer>
 
   <script src="/assets/app.js"></script>
