@@ -640,7 +640,7 @@ export const AudioFilesTable = memo(function AudioFilesTable({
 								<Check className="h-5 w-5" strokeWidth={2.5} />
 							</div>
 						</TooltipTrigger>
-						<TooltipContent>Completed</TooltipContent>
+						<TooltipContent>Hoàn thành</TooltipContent>
 					</Tooltip>
 				);
 			case "processing":
@@ -651,7 +651,7 @@ export const AudioFilesTable = memo(function AudioFilesTable({
 								<Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.5} />
 							</div>
 						</TooltipTrigger>
-						<TooltipContent>Processing</TooltipContent>
+						<TooltipContent>Đang xử lý</TooltipContent>
 					</Tooltip>
 				);
 			case "failed":
@@ -662,7 +662,7 @@ export const AudioFilesTable = memo(function AudioFilesTable({
 								<AlertCircle className="h-5 w-5" strokeWidth={2.5} />
 							</div>
 						</TooltipTrigger>
-						<TooltipContent>Failed</TooltipContent>
+						<TooltipContent>Lỗi</TooltipContent>
 					</Tooltip>
 				);
 			case "pending": {
@@ -825,7 +825,7 @@ export const AudioFilesTable = memo(function AudioFilesTable({
 																<Wand2 className="h-5 w-5" strokeWidth={2} />
 															</Button>
 														</TooltipTrigger>
-														<TooltipContent>Transcribe</TooltipContent>
+														<TooltipContent>Chép lời</TooltipContent>
 													</Tooltip>
 
 													<Tooltip>
@@ -870,7 +870,7 @@ export const AudioFilesTable = memo(function AudioFilesTable({
 															<Trash2 className="h-5 w-5" strokeWidth={2} />
 														</Button>
 													</TooltipTrigger>
-													<TooltipContent>Delete</TooltipContent>
+													<TooltipContent>Xóa</TooltipContent>
 												</Tooltip>
 											)}
 										</div>
@@ -1005,8 +1005,8 @@ export const AudioFilesTable = memo(function AudioFilesTable({
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction onClick={handleBulkDelete} className="bg-red-600 hover:bg-red-700">Delete</AlertDialogAction>
+						<AlertDialogCancel>Hủy</AlertDialogCancel>
+						<AlertDialogAction onClick={handleBulkDelete} className="bg-red-600 hover:bg-red-700">Xóa</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>

@@ -231,7 +231,7 @@ export const AudioDetailView = function AudioDetailView({ audioId: propAudioId }
                                                                     <Check className="h-5 w-5" strokeWidth={2.5} />
                                                                 </div>
                                                             </TooltipTrigger>
-                                                            <TooltipContent>Completed</TooltipContent>
+                                                            <TooltipContent>Hoàn thành</TooltipContent>
                                                         </Tooltip>
                                                     )}
                                                     {audioFile.status === 'processing' && (
@@ -241,7 +241,7 @@ export const AudioDetailView = function AudioDetailView({ audioId: propAudioId }
                                                                     <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2.5} />
                                                                 </div>
                                                             </TooltipTrigger>
-                                                            <TooltipContent>Processing</TooltipContent>
+                                                            <TooltipContent>Đang xử lý</TooltipContent>
                                                         </Tooltip>
                                                     )}
                                                     {audioFile.status === 'failed' && (
@@ -251,7 +251,7 @@ export const AudioDetailView = function AudioDetailView({ audioId: propAudioId }
                                                                     <AlertCircle className="h-5 w-5" strokeWidth={2.5} />
                                                                 </div>
                                                             </TooltipTrigger>
-                                                            <TooltipContent>Failed</TooltipContent>
+                                                            <TooltipContent>Lỗi</TooltipContent>
                                                         </Tooltip>
                                                     )}
                                                     {audioFile.status === 'pending' && (
@@ -282,7 +282,7 @@ export const AudioDetailView = function AudioDetailView({ audioId: propAudioId }
                                                 )}
                                             >
                                                 <MessageCircle className="h-4 w-4" />
-                                                <span className="hidden sm:inline">Chat</span>
+                                                <span className="hidden sm:inline">Hỏi đáp AI</span>
                                             </Button>
 
                                             <DropdownMenu>

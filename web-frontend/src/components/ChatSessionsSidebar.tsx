@@ -168,7 +168,7 @@ export function ChatSessionsSidebar({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 w-8 p-0 text-muted-foreground hover:text-[#FF6D20] hover:bg-orange-500/10 transition-colors"
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-[#FF6D20] hover:bg-cyan-500/10 transition-colors"
                 title="New Chat"
               >
                 <Plus className="h-5 w-5" />
@@ -177,7 +177,7 @@ export function ChatSessionsSidebar({
             <DialogContent className="w-[calc(100%-2rem)] max-w-md mx-auto bg-[var(--bg-card)] dark:bg-[#0A0A0A] border border-[rgba(0,0,0,0.06)] dark:border-[rgba(255,255,255,0.08)] shadow-[0_2px_4px_rgba(0,0,0,0.04),0_24px_48px_rgba(0,0,0,0.08)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.3),0_24px_48px_rgba(0,0,0,0.3)] p-0 rounded-2xl overflow-hidden">
               <DialogHeader className="p-5 pb-0">
                 <DialogTitle className="text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                  <div className="h-9 w-9 rounded-full bg-gradient-to-br from-[#FFAB40] to-[#FF6D20] flex items-center justify-center shadow-md">
+                  <div className="h-9 w-9 rounded-full bg-gradient-to-br from-[#22D3EE] to-[#FF6D20] flex items-center justify-center shadow-md">
                     <Sparkles className="h-4 w-4 text-white" />
                   </div>
                   New Chat Session
@@ -230,7 +230,7 @@ export function ChatSessionsSidebar({
                 <Button
                   onClick={createSession}
                   disabled={!selectedModel}
-                  className="h-11 px-6 bg-gradient-to-br from-[#FFAB40] to-[#FF3D00] text-white hover:scale-[1.02] active:scale-[0.98] transition-transform shadow-md disabled:opacity-50 disabled:cursor-not-allowed rounded-full w-full sm:w-auto"
+                  className="h-11 px-6 bg-gradient-to-br from-[#22D3EE] to-[#8B5CF6] text-white hover:scale-[1.02] active:scale-[0.98] transition-transform shadow-md disabled:opacity-50 disabled:cursor-not-allowed rounded-full w-full sm:w-auto"
                 >
                   <MessageSquare className="h-4 w-4 mr-2" />
                   Start Chat
@@ -351,7 +351,7 @@ export function ChatSessionsSidebar({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-full border-[var(--border-subtle)] hover:bg-[var(--bg-main)]">Cancel</AlertDialogCancel>
+            <AlertDialogCancel className="rounded-full border-[var(--border-subtle)] hover:bg-[var(--bg-main)]">Hủy</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmDelete}
               className="rounded-full bg-red-500 text-white hover:bg-red-600 shadow-sm"

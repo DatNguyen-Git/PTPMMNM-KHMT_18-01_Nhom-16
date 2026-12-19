@@ -262,7 +262,7 @@ export const EmberPlayer = forwardRef<EmberPlayerRef, EmberPlayerProps>(
                     onEnded={() => setIsPlaying(false)}
                     onError={(e) => {
                         console.error("Audio Load Error", e);
-                        setError("Unable to load audio stream.");
+                        setError("Không thể tải luồng âm thanh.");
                     }}
                 />
             </div>
