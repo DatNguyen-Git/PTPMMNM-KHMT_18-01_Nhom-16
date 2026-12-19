@@ -54,9 +54,7 @@ export function Settings() {
       {/* Main Content Container with same styling as Homepage */}
       <div className="bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] rounded-[var(--radius-card)] p-2 sm:p-6 mt-8">
         <div className="mb-4 sm:mb-8">
-          <h1 className="text-2xl font-display font-bold text-[var(--text-primary)] mb-2">
-            Settings
-          </h1>
+          <h1 className="text-2xl font-display font-bold text-[var(--text-primary)] mb-2">Cài đặt hệ thống S2T</h1>
           <p className="text-[var(--text-secondary)]">
             Quản lý cấu hình hệ thống S2T, mô hình nhận dạng giọng nói và AI.
           </p>
