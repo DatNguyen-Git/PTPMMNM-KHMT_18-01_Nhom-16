@@ -17,6 +17,7 @@ from app.ai_providers import (
     assign_offline_speakers,
     mvsep_denoise_if_configured,
     semantic_rank,
+    translate_text,
     transcribe_gemini_audio,
     transcribe_groq_whisper,
 )
@@ -64,8 +65,16 @@ def _wav_duration(path: Path) -> float:
         return 0.0
 
 
+_DIALOGUE_FIXTURES = {"demo_vi_2speakers.wav": {"lang": "vi", "title": "Hội thoại Tiếng Việt 2 người nói — Báo cáo S2T", "duration_sec": 31.14, "segments": [{"start": 0.0, "end": 5.89, "speaker": "Người nói 1 (Giảng viên)", "text": "Chào An, nhóm mười sáu đã hoàn thiện hệ thống kho ghi âm S2T chưa?"}, {"start": 6.19, "end": 14.29, "speaker": "Người nói 2 (Sinh viên An)", "text": "Dạ thưa thầy, nhóm em đã tích hợp xong PHP, PostgreSQL và Python nhận dạng giọng nói ạ."}, {"start": 14.59, "end": 21.11, "speaker": "Người nói 1 (Giảng viên)", "text": "Tốt lắm, hệ thống có phân biệt được nhiều người nói và dịch sang tiếng Anh không?"}, {"start": 21.41, "end": 30.84, "speaker": "Người nói 2 (Sinh viên An)", "text": "Có ạ, S2T tự động tách người nói, dịch song ngữ, tóm tắt AI và hỗ trợ thu âm Google Meet, Discord."}], "voice_mode": "windows-sapi"}, "demo_en_2speakers.wav": {"lang": "en", "title": "English 2-Speaker Meeting — S2T Architecture Review", "duration_sec": 28.54, "segments": [{"start": 0.0, "end": 7.51, "speaker": "Speaker 1 (Alex)", "text": "Welcome to the S2T architecture review. How is our Vietnamese and English transcription performing?"}, {"start": 7.86, "end": 14.34, "speaker": "Speaker 2 (Maya)", "text": "It runs smoothly on CPU using faster-whisper and supports free Gemini and Groq cloud APIs."}, {"start": 14.69, "end": 20.64, "speaker": "Speaker 1 (Alex)", "text": "Awesome! Can teammates capture calls directly from Google Meet and Discord?"}, {"start": 20.99, "end": 28.19, "speaker": "Speaker 2 (Maya)", "text": "Yes, our browser extension captures call audio, diarizes both speakers, and saves transcripts automatically."}], "voice_mode": "edge-tts-neural"}}
+
+
 def _mock_transcribe(filename: str, duration: float) -> dict:
     name = filename.lower()
+    for key, info in _DIALOGUE_FIXTURES.items():
+        if key.lower() in name:
+            segs = info["segments"]
+            full_text = " ".join(s["text"] for s in segs)
+            return {"text": full_text, "segments": segs, "duration_sec": info["duration_sec"] or duration, "model": "s2t-diarize-" + info["lang"]}
     dur = duration if duration > 0 else 2.2
     if "demo_an" in name or "an_anh" in name:
         text = "Xin chào, tôi tên là Anh, sinh viên khoa Khoa học Máy tính học môn Phát triển phần mềm mã nguồn mở."
@@ -202,3 +211,16 @@ def analyze(req: AnalyzeRequest) -> dict:
 @app.post("/semantic-search")
 def semantic_search(req: SemanticSearchRequest) -> dict:
     return {"matches": semantic_rank(req.query, req.documents)}
+
+
+class TranslateRequest(BaseModel):
+    text: str
+    segments: list[dict[str, Any]] = []
+    target_lang: str = "en"
+    source_lang: str = "auto"
+
+
+@app.post("/translate")
+def translate(req: TranslateRequest) -> dict:
+    return translate_text(req.text, req.segments, req.target_lang, req.source_lang)
+
