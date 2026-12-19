@@ -725,6 +725,17 @@ export function AudioDetailView() {
 
             <button
               type="button"
+              disabled={transcribing}
+              onClick={handleRetranscribe}
+              className="s2t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+              title="Chạy AI Transcript (chép lời & tách người nói lại cho bản ghi này)"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {transcribing ? "Đang chạy Transcript..." : "Chạy Transcript"}
+            </button>
+
+            <button
+              type="button"
               disabled={enhancing}
               onClick={handleEnhanceVoice}
               className="s2t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
@@ -851,8 +862,9 @@ export function AudioDetailView() {
                         <div
                           key={idx}
                           ref={(el) => { segRefs.current[idx] = el; }}
-                          onClick={() => seekTo(seg.start, true)}
-                          className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                          onDoubleClick={() => seekTo(seg.start, true)}
+                          title="Nhấn đúp chuột để phát đoạn thoại này · Bôi đen chữ để thêm vào Ghi chú"
+                          className={`p-3.5 rounded-xl border cursor-text transition-all ${
                             isActive
                               ? "border-cyan-400 bg-gradient-to-r from-cyan-500/15 via-blue-500/15 to-violet-500/15 shadow-lg scale-[1.01]"
                               : "border-border/70 bg-background/60 hover:border-cyan-500/45"
