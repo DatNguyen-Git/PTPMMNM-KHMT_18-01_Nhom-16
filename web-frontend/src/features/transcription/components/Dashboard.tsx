@@ -23,6 +23,8 @@ import {
   X,
 } from "lucide-react";
 import { Header } from "@/components/Header";
+import { FloatingTranscriptPiP } from "@/components/FloatingTranscriptPiP";
+import { S2TMemoryChatbot } from "@/components/S2TMemoryChatbot";
 
 interface TopicItem {
   id: number;
@@ -103,10 +105,30 @@ export function Dashboard() {
 
   // New topic quick input
   const [newTopicName, setNewTopicName] = useState("");
+  const [organizing, setOrganizing] = useState(false);
 
   const showToast = (msg: string, err = false) => {
     setToast({ msg, err });
     window.setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleAiOrganize = async () => {
+    setOrganizing(true);
+    try {
+      const res = await fetch("/api.php?action=ai_organize", {
+        method: "POST",
+        headers: { "X-User-Role": "editor" },
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Phân loại AI thất bại");
+      if (Array.isArray(json.topics)) setTopics(json.topics);
+      if (Array.isArray(json.data)) setRecordings(json.data);
+      showToast(`✨ AI đã tự động phân loại & sắp xếp ${json.updated ?? 0} bản ghi vào các chủ đề thông minh!`);
+    } catch (e: any) {
+      showToast(e?.message || "Lỗi phân loại bằng AI", true);
+    } finally {
+      setOrganizing(false);
+    }
   };
 
   const loadTopics = async () => {
@@ -378,6 +400,17 @@ export function Dashboard() {
                 <Settings className="h-4 w-4" />
                 Cài đặt
               </button>
+              <button
+                type="button"
+                disabled={organizing}
+                onClick={handleAiOrganize}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-sm font-bold border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 cursor-pointer"
+                title="AI tự động phân loại chủ đề, gắn thẻ và sắp xếp toàn bộ kho file đã lưu"
+              >
+                <Sparkles className="h-4 w-4" />
+                {organizing ? "Đang phân loại AI..." : "Phân loại & Sắp xếp AI"}
+              </button>
+              <FloatingTranscriptPiP mode="live" onSaved={loadRecordings} />
               <a
                 href="http://127.0.0.1:8002"
                 target="_blank"
@@ -926,6 +959,7 @@ export function Dashboard() {
           </div>
         </div>
       )}
+      <S2TMemoryChatbot />
     </div>
   );
 }
