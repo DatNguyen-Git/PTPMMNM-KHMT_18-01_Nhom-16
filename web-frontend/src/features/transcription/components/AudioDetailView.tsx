@@ -1,484 +1,670 @@
-import { useRef, useState, useEffect, useCallback } from "react";
-import { createPortal } from "react-dom";
-import { useParams, useNavigate } from "react-router-dom";
-import { MoreVertical, Edit2, Activity, FileText, Bot, Check, Loader2, List, AlignLeft, ArrowDownCircle, StickyNote, MessageCircle, FileImage, FileJson, Clock, AlertCircle, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  BookmarkPlus,
+  Copy,
+  Download,
+  Edit3,
+  Languages,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Save,
+  Search,
+  Sparkles,
+  StickyNote,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { Header } from "@/components/Header";
 
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { EmberPlayer, type EmberPlayerRef } from "@/components/audio/EmberPlayer";
-import { cn } from "@/lib/utils";
-
-// Custom Hooks
-import { useAudioDetail, useUpdateTitle, useTranscript, type TranscriptSegment } from "@/features/transcription/hooks/useAudioDetail";
-import { useSpeakerMappings } from "@/features/transcription/hooks/useTranscriptionSpeakers";
-import { useTranscriptDownload } from "@/features/transcription/hooks/useTranscriptDownload";
-
-// Sub-components
-import { TranscriptSection } from "./audio-detail/TranscriptSection";
-import { ExecutionInfoDialog } from "./audio-detail/ExecutionInfoDialog";
-import { LogsDialog } from "./audio-detail/LogsDialog";
-import { SummaryDialog } from "./audio-detail/SummaryDialog";
-import { ChatSidePanel } from "./ChatSidePanel";
-import { useIsMobile } from "@/hooks/use-mobile";
-
-// Types
-interface AudioDetailViewProps {
-    audioId?: string; // Optional prop if used as a controlled component, though mainly route-based
+interface Segment {
+  start: number;
+  end: number;
+  speaker?: string;
+  text: string;
+  translated_text?: string;
 }
 
-export const AudioDetailView = function AudioDetailView({ audioId: propAudioId }: AudioDetailViewProps) {
-    const { audioId: paramAudioId } = useParams<{ audioId: string }>();
-    const audioId = propAudioId || paramAudioId;
-    const navigate = useNavigate();
+interface NoteItem {
+  id: string;
+  start_time: number;
+  quote: string;
+  content: string;
+  created_at?: string;
+}
 
-    // Refs
-    const audioPlayerRef = useRef<EmberPlayerRef>(null);
+interface RecordingDetail {
+  id: number;
+  topic_id: number;
+  topic_name: string;
+  title: string;
+  recorded_at: string;
+  source_info: string;
+  duration_sec: number;
+  status: string;
+  effective_transcript: string;
+  ai_summary: string;
+  ai_tags: string[];
+  ai_provider: string;
+  asr_model: string;
+  transcript_edited_at?: string | null;
+  segments: Segment[];
+  audio_url: string;
+}
 
-    // State
-    const [currentTime, setCurrentTime] = useState(0);
-    const [isPlaying, setIsPlaying] = useState(false);
-    const [isEditingTitle, setIsEditingTitle] = useState(false);
-    const [newTitle, setNewTitle] = useState("");
+function fmtTime(sec: number): string {
+  if (!isFinite(sec) || sec < 0) return "00:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
-    // Lifted Transcript State
-    const [transcriptMode, setTranscriptMode] = useState<"compact" | "expanded">("compact");
-    const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
-    const [notesOpen, setNotesOpen] = useState(false);
-    const [speakerRenameOpen, setSpeakerRenameOpen] = useState(false);
-    const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
-    const [downloadFormat, setDownloadFormat] = useState<'txt' | 'json'>('txt');
+function highlightText(text: string, query: string): string {
+  const safe = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const q = query.trim();
+  if (!q) return safe;
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return safe.replace(new RegExp(`(${esc})`, "gi"), "<mark>$1</mark>");
+}
 
-    // Dialog States
-    const [executionDialogOpen, setExecutionDialogOpen] = useState(false);
-    const [logsDialogOpen, setLogsDialogOpen] = useState(false);
-    const [summaryDialogOpen, setSummaryDialogOpen] = useState(false);
+export function AudioDetailView() {
+  const { audioId } = useParams();
+  const navigate = useNavigate();
+  const [rec, setRec] = useState<RecordingDetail | null>(null);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"sync" | "edit">("sync");
+  const [wordQuery, setWordQuery] = useState("");
+  const [editText, setEditText] = useState("");
+  const [editTitle, setEditTitle] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
 
-    // Data Fetching
-    const { data: audioFile, isLoading, error } = useAudioDetail(audioId || "");
-    const { mutate: updateTitle } = useUpdateTitle(audioId || "");
-    // Fetch transcript & speakers here to support menu actions
-    const { data: transcript } = useTranscript(audioId || "", true);
-    const { data: speakerMappings = {} } = useSpeakerMappings(audioId || "", true);
+  // Audio playback & live follow-along state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const segRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const [playing, setPlaying] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [peaks, setPeaks] = useState<number[]>([]);
+  const [activeIdx, setActiveIdx] = useState<number>(-1);
 
-    // Download Logic
-    const { downloadSRT } = useTranscriptDownload();
+  // AI Translation state
+  const [translating, setTranslating] = useState(false);
+  const [translatedSegs, setTranslatedSegs] = useState<Record<number, string>>({});
+  const [translatedFull, setTranslatedFull] = useState<string>("");
+  const [transLang, setTransLang] = useState<"en" | "vi" | null>(null);
+  const [transProvider, setTransProvider] = useState<string>("");
 
-    // State for Split View
-    const [chatOpen, setChatOpen] = useState(false);
-    const [sidebarWidth, setSidebarWidth] = useState(400);
-    const [isResizing, setIsResizing] = useState(false);
-    const splitContainerRef = useRef<HTMLDivElement>(null);
-    const isMobile = useIsMobile();
+  // Notes & Speaker Rename
+  const [noteInput, setNoteInput] = useState("");
+  const [speakerDrafts, setSpeakerDrafts] = useState<Record<string, string>>({});
 
-    // Resizing Logic
-    useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
-            if (!isResizing) return;
-            const containerWidth = splitContainerRef.current?.getBoundingClientRect().width || window.innerWidth;
-            const newWidth = containerWidth - e.clientX;
-            // Constraints
-            if (newWidth > 300 && newWidth < 800) {
-                setSidebarWidth(newWidth);
-            }
-        };
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 3500);
+  };
 
-        const handleMouseUp = () => {
-            setIsResizing(false);
-            document.body.style.cursor = 'default';
-        };
-
-        if (isResizing) {
-            window.addEventListener('mousemove', handleMouseMove);
-            window.addEventListener('mouseup', handleMouseUp);
-            document.body.style.cursor = 'col-resize';
-        }
-
-        return () => {
-            window.removeEventListener('mousemove', handleMouseMove);
-            window.removeEventListener('mouseup', handleMouseUp);
-        };
-    }, [isResizing]);
-
-    // Helpers
-
-
-
-
-    // Effects
-    useEffect(() => {
-        if (audioFile) {
-            setNewTitle(audioFile.title || "");
-        }
-    }, [audioFile]);
-
-    // Handlers
-    const handleTimeUpdate = useCallback((time: number) => {
-        setCurrentTime(time);
-    }, []);
-
-    const handleTitleSave = () => {
-        if (newTitle.trim() !== audioFile?.title) {
-            updateTitle(newTitle);
-        }
-        setIsEditingTitle(false);
-    };
-
-    const handleSeek = (time: number) => {
-        if (audioPlayerRef.current) {
-            audioPlayerRef.current.seekTo(time);
-            setCurrentTime(time);
-        }
-    };
-
-    if (!audioId) return <div>Invalid Audio ID</div>;
-
-    // Handler for notes/chat exclusivity
-    const handleSetNotesOpen = (open: boolean) => {
-        if (open) setChatOpen(false);
-        setNotesOpen(open);
-    };
-
-    const handleSetChatOpen = (open: boolean) => {
-        if (open) setNotesOpen(false);
-        setChatOpen(open);
-    };
-
-
-    if (!audioId) return <div>Invalid Audio ID</div>;
-
-    // Render
-    if (isLoading) {
-        return (
-            <div className="h-full flex items-center justify-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-            </div>
-        );
+  const loadAll = async () => {
+    if (!audioId) return;
+    setLoading(true);
+    try {
+      const [rRes, nRes] = await Promise.all([
+        fetch(`/api.php?action=recording&id=${audioId}`),
+        fetch(`/api/v1/transcription/${audioId}/notes`),
+      ]);
+      const rJson = await rRes.json();
+      if (rJson.ok && rJson.data) {
+        const d: RecordingDetail = rJson.data;
+        setRec(d);
+        setEditText(d.effective_transcript || "");
+        setEditTitle(d.title || "");
+        setDuration(Number(d.duration_sec || 0));
+        const spks = Array.from(new Set((d.segments || []).map((s) => s.speaker || "Người nói 1")));
+        const map: Record<string, string> = {};
+        spks.forEach((sp) => { map[sp] = sp; });
+        setSpeakerDrafts(map);
+      }
+      const nJson = await nRes.json().catch(() => []);
+      if (Array.isArray(nJson)) setNotes(nJson);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    if (error || !audioFile) {
-        return (
-            <div className="h-full flex flex-col items-center justify-center gap-4">
-                <p className="text-red-500">Failed to load audio details.</p>
-                <Button onClick={() => navigate('/dashboard')}>Go to Dashboard</Button>
-            </div>
-        );
+  useEffect(() => {
+    loadAll();
+  }, [audioId]);
+
+  // Decode audio waveform peaks
+  useEffect(() => {
+    if (!rec) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch(`/audio.php?id=${rec.id}`);
+        const buf = await resp.arrayBuffer();
+        const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const decoded = await ctx.decodeAudioData(buf);
+        const ch = decoded.getChannelData(0);
+        const bars = 120;
+        const step = Math.max(1, Math.floor(ch.length / bars));
+        const arr: number[] = [];
+        for (let i = 0; i < bars; i++) {
+          let m = 0;
+          for (let j = 0; j < step; j++) {
+            const v = Math.abs(ch[i * step + j] || 0);
+            if (v > m) m = v;
+          }
+          arr.push(m);
+        }
+        if (!cancelled) setPeaks(arr);
+        ctx.close().catch(() => {});
+      } catch {
+        if (!cancelled) setPeaks(Array.from({ length: 100 }, (_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.35))));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [rec?.id]);
+
+  // Draw Cyan -> Blue -> Violet waveform
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !peaks.length) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const ratio = duration > 0 ? curTime / duration : 0;
+    const grad = ctx.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, "#06b6d4");
+    grad.addColorStop(0.5, "#3b82f6");
+    grad.addColorStop(1, "#8b5cf6");
+    const barW = w / peaks.length;
+    for (let i = 0; i < peaks.length; i++) {
+      const barH = Math.max(5, peaks[i] * (h - 12));
+      const y = (h - barH) / 2;
+      ctx.fillStyle = i / peaks.length <= ratio ? grad : "rgba(148,163,184,0.28)";
+      ctx.beginPath();
+      ctx.roundRect(i * barW + 1, y, Math.max(2.5, barW - 2.5), barH, 2);
+      ctx.fill();
     }
+  }, [peaks, curTime, duration]);
 
-    // Helper to format date "Premium" style
-    const formattedDate = new Date(audioFile.created_at).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric"
-    }).toUpperCase();
+  // Auto-follow active segment during playback
+  const segments = useMemo(() => {
+    if (!rec) return [];
+    if (rec.segments?.length) return rec.segments;
+    return [{ start: 0, end: Math.max(1, rec.duration_sec), speaker: "Người nói 1", text: rec.effective_transcript }];
+  }, [rec]);
 
+  useEffect(() => {
+    const idx = segments.findIndex((s) => curTime >= s.start && curTime <= s.end + 0.15);
+    if (idx !== -1 && idx !== activeIdx) {
+      setActiveIdx(idx);
+      segRefs.current[idx]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [curTime, segments]);
+
+  const uniqueSpeakers = useMemo(() => Array.from(new Set(segments.map((s) => s.speaker || "Người nói 1"))), [segments]);
+
+  const seekTo = (t: number, autoPlay = true) => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, t);
+    setCurTime(Math.max(0, t));
+    if (autoPlay) el.play().catch(() => {});
+  };
+
+  const togglePlay = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (el.paused) el.play().catch(() => {}); else el.pause();
+  };
+
+  const handleTranslate = async (target: "en" | "vi") => {
+    if (!rec) return;
+    setTranslating(true);
+    try {
+      const res = await fetch(`/api.php?action=translate&id=${rec.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: JSON.stringify({ target_lang: target }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "Dịch thất bại");
+      const d = json.data;
+      const map: Record<number, string> = {};
+      (d.translated_segments || []).forEach((s: any, i: number) => { map[i] = s.translated_text || ""; });
+      setTranslatedSegs(map);
+      setTranslatedFull(d.translated_text || "");
+      setTransLang(target);
+      setTransProvider(d.provider || "");
+      showToast(`Đã dịch sang ${target === "en" ? "Tiếng Anh" : "Tiếng Việt"} (${d.provider})!`);
+    } catch (e: any) {
+      showToast(e?.message || "Lỗi dịch AI");
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rec) return;
+    const res = await fetch(`/api.php?action=update_transcript&id=${rec.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+      body: JSON.stringify({ title: editTitle, edited_transcript: editText }),
+    });
+    const json = await res.json();
+    if (json.ok) {
+      showToast("Đã lưu lời chép & cập nhật chỉ mục tìm kiếm tức thì!");
+      loadAll();
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!rec) return;
+    showToast("Đang chạy AI tóm tắt & gắn Smart Tags...");
+    const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, { method: "POST", headers: { "X-User-Role": "editor" } });
+    if ((await res.json()).ok) {
+      showToast("Đã cập nhật Tóm tắt AI!");
+      loadAll();
+    }
+  };
+
+  const handleRenameSpeaker = async (oldName: string) => {
+    if (!rec) return;
+    const newName = (speakerDrafts[oldName] || "").trim();
+    if (!newName || newName === oldName) return;
+    const res = await fetch(`/api.php?action=rename_speaker&id=${rec.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+      body: JSON.stringify({ old_speaker: oldName, new_speaker: newName }),
+    });
+    if ((await res.json()).ok) {
+      showToast(`Đã đổi "${oldName}" → "${newName}"!`);
+      loadAll();
+    }
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rec || !noteInput.trim()) return;
+    const quote = activeIdx >= 0 && segments[activeIdx] ? segments[activeIdx].text.slice(0, 80) : "";
+    const res = await fetch(`/api/v1/transcription/${rec.id}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ start_time: Number(curTime.toFixed(2)), quote, content: noteInput.trim() }),
+    });
+    if (res.ok) {
+      setNoteInput("");
+      showToast(`Đã lưu ghi chú tại mốc ${fmtTime(curTime)}!`);
+      loadAll();
+    }
+  };
+
+  const handleDeleteNote = async (nid: string) => {
+    await fetch(`/api/v1/notes/${nid}`, { method: "DELETE" });
+    setNotes((prev) => prev.filter((n) => n.id !== nid));
+  };
+
+  if (loading) {
     return (
-        <div className="h-screen flex flex-col bg-[var(--bg-main)] relative selection:bg-[var(--brand-light)] overflow-hidden">
-            {/* Split Container */}
-            <div ref={splitContainerRef} className="flex-1 flex overflow-hidden relative">
-                {/* LEFT PANE (Main) */}
-                <main className="flex-1 min-w-0 flex flex-col h-full relative z-0">
-
-
-                    {/* Scrollable Content */}
-                    <div className="flex-1 overflow-y-auto scrollbar-thin">
-                        <div className="mx-auto w-full max-w-[960px] px-4 sm:px-6 py-6 pb-32">
-                            <div className="mb-6 pb-6">
-                                <Header />
-                            </div>
-                            <div className="space-y-6 sm:space-y-8">
-                                {/* Sticky header: Title + Audio Player */}
-                                <div className="sticky top-0 z-10">
-                                    {/* Title & Metadata */}
-                                    <div className="space-y-4 glass-card rounded-[var(--radius-card)] border-[var(--border-subtle)] shadow-[var(--shadow-card)] p-4 md:p-6 mb-4">
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div className="space-y-3 flex-1 min-w-0">
-                                            {/* Title Edit Logic */}
-                                            {isEditingTitle ? (
-                                                <Input
-                                                    value={newTitle}
-                                                    onChange={(e) => setNewTitle(e.target.value)}
-                                                    onBlur={handleTitleSave}
-                                                    onKeyDown={(e) => e.key === 'Enter' && handleTitleSave()}
-                                                    className="h-10 text-3xl font-bold tracking-tight bg-transparent border-none focus:ring-0 focus:outline-none p-0 placeholder:text-[var(--text-tertiary)]"
-                                                    autoFocus
-                                                />
-                                            ) : (
-                                                <div
-                                                    className="group flex items-center gap-3 cursor-text"
-                                                    onClick={() => setIsEditingTitle(true)}
-                                                >
-                                                    <h1 className="text-3xl font-bold tracking-tight text-[var(--text-primary)] truncate font-display">
-                                                        {audioFile.title || "Untitled Recording"}
-                                                    </h1>
-                                                    <Edit2 className="h-4 w-4 text-[var(--text-tertiary)] opacity-0 group-hover:opacity-100 transition-opacity" />
-                                                </div>
-                                            )}
-
-                                            {/* Badges */}
-                                            <div className="flex items-center gap-3 text-xs font-medium uppercase tracking-wider text-[var(--text-tertiary)]">
-                                                <span>{formattedDate}</span>
-                                                <span className="w-1 h-1 rounded-full bg-[var(--text-tertiary)] opacity-50"></span>
-
-                                                {/* Status Icon */}
-                                                <div>
-                                                    {audioFile.status === 'completed' && (
-                                                        <Tooltip>
-                                                            <TooltipTrigger asChild>
-                                                                <div className="cursor-help text-emerald-500">
-                                                                    <Check className="h-5 w-5" strokeWidth={2.5} />
-                                                                </div>
-                                                            </TooltipTrigger>
-                                                            <TooltipContent>Hoàn thành</TooltipContent>
-                                                        </Tooltip>
-                                                    )}
-                                                    {audioFile.status === 'processing' && (
-                                                        <Tooltip>
-                                                            <TooltipTrigger asChild>
-                                                                <div className="cursor-help text-amber-500">
-                                                                    <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2.5} />
-                                                                </div>
-                                                            </TooltipTrigger>
-                                                            <TooltipContent>Đang xử lý</TooltipContent>
-                                                        </Tooltip>
-                                                    )}
-                                                    {audioFile.status === 'failed' && (
-                                                        <Tooltip>
-                                                            <TooltipTrigger asChild>
-                                                                <div className="cursor-help text-red-500">
-                                                                    <AlertCircle className="h-5 w-5" strokeWidth={2.5} />
-                                                                </div>
-                                                            </TooltipTrigger>
-                                                            <TooltipContent>Lỗi</TooltipContent>
-                                                        </Tooltip>
-                                                    )}
-                                                    {audioFile.status === 'pending' && (
-                                                        <Tooltip>
-                                                            <TooltipTrigger asChild>
-                                                                <div className="cursor-help text-gray-400">
-                                                                    <Clock className="h-5 w-5" strokeWidth={2.5} />
-                                                                </div>
-                                                            </TooltipTrigger>
-                                                            <TooltipContent>Queued</TooltipContent>
-                                                        </Tooltip>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* Action Menu */}
-                                        {/* ... keeping existing Logic but updating Chat action ... */}
-                                        <div className="flex items-center gap-2">
-                                            {/* Quick Chat Button */}
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={() => setChatOpen(!chatOpen)}
-                                                className={cn(
-                                                    "rounded-full border-[var(--border-subtle)] shadow-sm bg-[var(--bg-card)] hover:bg-[var(--bg-main)] transition-all gap-2 px-3",
-                                                    chatOpen && "border-[var(--brand-solid)] text-[var(--brand-solid)]"
-                                                )}
-                                            >
-                                                <MessageCircle className="h-4 w-4" />
-                                                <span className="hidden sm:inline">Hỏi đáp AI</span>
-                                            </Button>
-
-                                            <DropdownMenu>
-                                                <DropdownMenuTrigger asChild>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="icon"
-                                                        className="rounded-full border-[var(--border-subtle)] shadow-sm bg-[var(--bg-card)] hover:bg-[var(--bg-main)] transition-all"
-                                                    >
-                                                        <MoreVertical className="h-4 w-4 text-[var(--text-secondary)]" />
-                                                    </Button>
-                                                </DropdownMenuTrigger>
-                                                <DropdownMenuContent align="end" className="w-56 glass-card rounded-[var(--radius-card)] shadow-[var(--shadow-float)] border-[var(--border-subtle)] p-1.5">
-                                                    {/* ... (Menu Items same as before, update handlers) ... */}
-                                                    {/* Only show timeline view toggle if transcript has word-level timestamps */}
-                                                    {transcript?.word_segments && transcript.word_segments.length > 0 ? (
-                                                        <DropdownMenuItem onClick={() => setTranscriptMode(transcriptMode === 'compact' ? 'expanded' : 'compact')} className="rounded-[8px] cursor-pointer">
-                                                            {transcriptMode === 'compact' ? <List className="mr-2 h-4 w-4 opacity-70" /> : <AlignLeft className="mr-2 h-4 w-4 opacity-70" />}
-                                                            {transcriptMode === 'compact' ? 'Timeline View' : 'Compact View'}
-                                                        </DropdownMenuItem>
-                                                    ) : (
-                                                        <DropdownMenuItem disabled className="rounded-[8px] opacity-50 cursor-not-allowed">
-                                                            <List className="mr-2 h-4 w-4 opacity-70" />
-                                                            Timeline View (No timestamps)
-                                                        </DropdownMenuItem>
-                                                    )}
-                                                    <DropdownMenuItem onClick={() => setAutoScrollEnabled(!autoScrollEnabled)} className="rounded-[8px] cursor-pointer">
-                                                        <ArrowDownCircle className={cn("mr-2 h-4 w-4 opacity-70", autoScrollEnabled && "text-[var(--brand-solid)]")} />
-                                                        Auto Scroll {autoScrollEnabled ? 'On' : 'Off'}
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem onClick={() => handleSetNotesOpen(!notesOpen)} className="rounded-[8px] cursor-pointer">
-                                                        <StickyNote className={cn("mr-2 h-4 w-4 opacity-70", notesOpen && "text-[var(--brand-solid)]")} />
-                                                        Notes
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuSeparator className="bg-[var(--border-subtle)] my-1" />
-                                                    <DropdownMenuItem onClick={() => handleSetChatOpen(!chatOpen)} className="rounded-[8px] cursor-pointer">
-                                                        <MessageCircle className={cn("mr-2 h-4 w-4 opacity-70", chatOpen && "text-[var(--brand-solid)]")} />
-                                                        Chat with Audio
-                                                    </DropdownMenuItem>
-                                                    {transcript?.segments?.some((s: TranscriptSegment) => s.speaker) && (
-                                                        <DropdownMenuItem onClick={() => setSpeakerRenameOpen(true)} className="rounded-[8px] cursor-pointer">
-                                                            <Users className="mr-2 h-4 w-4 opacity-70" />
-                                                            Rename Speakers
-                                                        </DropdownMenuItem>
-                                                    )}
-                                                    <DropdownMenuItem onClick={() => setSummaryDialogOpen(true)} className="rounded-[8px] cursor-pointer text-[var(--brand-solid)] focus:text-[var(--brand-solid)] focus:bg-[var(--brand-light)]">
-                                                        <Bot className="mr-2 h-4 w-4" /> AI Summary
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuSeparator className="bg-[var(--border-subtle)] my-1" />
-                                                    <DropdownMenuItem onClick={() => transcript && downloadSRT(transcript, audioFile?.title || 'transcript', speakerMappings)} className="rounded-[8px] cursor-pointer">
-                                                        <FileImage className="mr-2 h-4 w-4 opacity-70" /> Download SRT
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem onClick={() => { setDownloadFormat('txt'); setDownloadDialogOpen(true); }} className="rounded-[8px] cursor-pointer">
-                                                        <AlignLeft className="mr-2 h-4 w-4 opacity-70" /> Download Text
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem onClick={() => { setDownloadFormat('json'); setDownloadDialogOpen(true); }} className="rounded-[8px] cursor-pointer">
-                                                        <FileJson className="mr-2 h-4 w-4 opacity-70" /> Download JSON
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuSeparator className="bg-[var(--border-subtle)] my-1" />
-                                                    <DropdownMenuItem onClick={() => setExecutionDialogOpen(true)} className="rounded-[8px] cursor-pointer">
-                                                        <Activity className="mr-2 h-4 w-4 opacity-70" /> Execution Info
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem onClick={() => setLogsDialogOpen(true)} className="rounded-[8px] cursor-pointer">
-                                                        <FileText className="mr-2 h-4 w-4 opacity-70" /> View Logs
-                                                    </DropdownMenuItem>
-                                                </DropdownMenuContent>
-                                            </DropdownMenu>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                    {/* Audio Player */}
-                                    <div className="glass-card rounded-[var(--radius-card)] border-[var(--border-subtle)] shadow-[var(--shadow-card)] p-4 md:p-6 mb-8 transition-all duration-300 hover:shadow-[var(--shadow-float)]">
-                                        <EmberPlayer
-                                            ref={audioPlayerRef}
-                                            audioId={audioId}
-                                            onTimeUpdate={handleTimeUpdate}
-                                            onPlayStateChange={setIsPlaying}
-                                        />
-                                    </div>
-                                </div>
-
-                                {/* Transcript */}
-                                <TranscriptSectionWrapper
-                                    audioId={audioId}
-                                    currentTime={currentTime}
-                                    onSeek={handleSeek}
-                                    transcript={transcript}
-                                    speakerMappings={speakerMappings}
-                                    transcriptMode={transcriptMode}
-                                    autoScrollEnabled={autoScrollEnabled}
-                                    notesOpen={notesOpen}
-                                    setNotesOpen={handleSetNotesOpen}
-                                    speakerRenameOpen={speakerRenameOpen}
-                                    setSpeakerRenameOpen={setSpeakerRenameOpen}
-                                    downloadDialogOpen={downloadDialogOpen}
-                                    setDownloadDialogOpen={setDownloadDialogOpen}
-                                    downloadFormat={downloadFormat}
-                                    isPlaying={isPlaying}
-                                />
-                            </div>
-                        </div>
-                    </div>
-                </main>
-
-                {/* Handlers & Right Pane (Desktop Split) */}
-                {chatOpen && !isMobile && (
-                    <>
-                        {/* Resizer Handle */}
-                        <div
-                            // 1. Container: Wider hit area (w-3 = 12px) for easy grabbing, transparent bg
-                            className="w-1 flex justify-center cursor-col-resize z-30 flex-shrink-0 group relative select-none"
-                            onMouseDown={() => setIsResizing(true)}
-                        >
-                            {/* 2. Visual Line: The actual thin line the user sees */}
-                            <div className="w-[1px] h-full bg-[var(--border-subtle)] transition-colors group-hover:bg-[var(--brand-solid)] group-active:bg-[var(--brand-solid)]" />
-                        </div>
-                        {/* Right Pane */}
-                        {/* Right Pane */}
-                        <div style={{ width: sidebarWidth }} className="flex-shrink-0 h-full  bg-[var(--bg-card)] z-20">
-                            <ChatSidePanel
-                                transcriptionId={audioId}
-                                isOpen={chatOpen}
-                                onClose={() => setChatOpen(false)}
-                                isMobile={false}
-                            />
-                        </div>
-                    </>
-                )}
-            </div>
-
-            {/* Mobile / Overlay Chat (If we want overlay behavior even on desktop, we can adjust logic) */}
-            {/* Note: User asked for sliding over on mobile. NotesSidebar handles this via portal internally often, or we do it here.
-                 Let's do it here for Chat.
-             */}
-            {/* If we define isMobile properly (using hook), we can conditional rendering.
-                 Since I don't have the hook imported in this snippet yet, I will add it.
-              */}
-
-
-            {/* Dialogs */}
-            <ExecutionInfoDialog
-                audioId={audioId}
-                isOpen={executionDialogOpen}
-                onClose={setExecutionDialogOpen}
-            />
-            <LogsDialog
-                audioId={audioId}
-                isOpen={logsDialogOpen}
-                onClose={setLogsDialogOpen}
-            />
-            <SummaryDialog
-                audioId={audioId}
-                isOpen={summaryDialogOpen}
-                onClose={setSummaryDialogOpen}
-                llmReady={true}
-            />
-
-            {/* Mobile / Overlay Chat */}
-            {chatOpen && isMobile && createPortal(
-                <div className="fixed inset-0 z-[50] flex justify-end bg-background/80 backdrop-blur-sm animate-in fade-in duration-200">
-                    <div className="w-full h-full bg-[var(--bg-card)] shadow-2xl animate-in slide-in-from-right duration-300">
-                        <ChatSidePanel
-                            transcriptionId={audioId}
-                            isOpen={chatOpen} onClose={() => setChatOpen(false)}
-                            isMobile={true}
-                        />
-                    </div>
-                </div>,
-                document.body
-            )}
+      <div className="min-h-screen bg-background text-foreground">
+        <Header />
+        <div className="max-w-6xl mx-auto p-10 text-center text-muted-foreground">Đang tải bản ghi S2T...</div>
+      </div>
+    );
+  }
+  if (!rec) {
+    return (
+      <div className="min-h-screen bg-background text-foreground">
+        <Header />
+        <div className="max-w-4xl mx-auto p-10 text-center space-y-4">
+          <h2 className="text-xl font-bold">Không tìm thấy bản ghi #{audioId}</h2>
+          <button onClick={() => navigate("/")} className="s2t-btn-primary px-4 py-2 rounded-xl cursor-pointer">
+            Quay lại kho ghi âm S2T
+          </button>
         </div>
+      </div>
     );
-};
+  }
 
-// Wrapper to handle transcript word index calculation without polluting main view
-// Wrapper to handle word index calc
-function TranscriptSectionWrapper({ audioId, currentTime, transcript, isPlaying, ...props }: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-    // If transcript not passed (loading?), handle it
-    let currentWordIndex = null;
-    if (transcript?.word_segments) {
-        // Simple linear find for now.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const idx = transcript.word_segments.findIndex((w: any) => w.start <= currentTime && w.end >= currentTime);
-        if (idx !== -1) currentWordIndex = idx;
-    }
+  return (
+    <div className="min-h-screen bg-background text-foreground flex flex-col">
+      <Header />
+      {toast && (
+        <div className="fixed top-20 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900/95 border border-cyan-400/60 text-cyan-200 text-sm font-semibold shadow-2xl">
+          {toast}
+        </div>
+      )}
 
-    return (
-        <TranscriptSection
-            audioId={audioId}
-            currentTime={currentTime}
-            currentWordIndex={currentWordIndex}
-            transcript={transcript}
-            isPlaying={isPlaying}
-            className="font-transcript"
-            {...props}
-        />
-    );
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
+        {/* Top Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate("/")}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-sm font-medium cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" /> Kho ghi âm
+            </button>
+            <div>
+              <h1 className="text-xl font-extrabold tracking-tight">{rec.title}</h1>
+              <div className="text-xs text-muted-foreground">
+                #{rec.id} · {rec.topic_name} · {rec.recorded_at} · ASR: {rec.asr_model || "S2T"}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { navigator.clipboard.writeText(rec.effective_transcript); showToast("Đã sao chép lời chép!"); }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold cursor-pointer"
+            >
+              <Copy className="h-3.5 w-3.5" /> Sao chép
+            </button>
+            <a href={`/api.php?action=export&id=${rec.id}&format=txt`} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
+              <Download className="h-3.5 w-3.5" /> .TXT
+            </a>
+            <a href={`/api.php?action=export&id=${rec.id}&format=srt`} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
+              <Download className="h-3.5 w-3.5" /> .SRT
+            </a>
+          </div>
+        </div>
+
+        {/* Sticky Pro Audio Waveform Player */}
+        <section className="s2t-card rounded-2xl p-4 space-y-3">
+          <audio
+            ref={audioRef}
+            src={`/audio.php?id=${rec.id}`}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
+            onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
+            className="hidden"
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={togglePlay} className="s2t-btn-primary h-11 w-11 rounded-full flex items-center justify-center cursor-pointer">
+              {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
+            </button>
+            <button type="button" onClick={() => seekTo(curTime - 5, false)} className="p-2 rounded-xl border border-cyan-500/30 hover:bg-accent cursor-pointer" title="Lùi 5 giây">
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button type="button" onClick={() => seekTo(curTime + 5, false)} className="p-2 rounded-xl border border-cyan-500/30 hover:bg-accent cursor-pointer" title="Tới 5 giây">
+              <RotateCw className="h-4 w-4" />
+            </button>
+            <div className="font-mono text-sm font-semibold min-w-[105px]">
+              {fmtTime(curTime)} <span className="text-muted-foreground">/ {fmtTime(duration)}</span>
+            </div>
+            <select
+              value={speed}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setSpeed(v);
+                if (audioRef.current) audioRef.current.playbackRate = v;
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-background font-mono text-xs"
+            >
+              {[0.75, 1, 1.25, 1.5, 2].map((v) => <option key={v} value={v}>{v}x</option>)}
+            </select>
+
+            <div className="flex-1 min-w-[220px]">
+              <canvas
+                ref={canvasRef}
+                width={760}
+                height={56}
+                onClick={(e) => {
+                  if (!duration) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  seekTo(ratio * duration, true);
+                }}
+                className="w-full h-14 rounded-xl bg-background/80 border border-cyan-500/25 cursor-pointer block"
+                title="Bấm trực tiếp lên sóng âm để tua"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Main 2-Column Studio Body */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {/* Left 2 cols: Synced Multi-Speaker Transcript + AI Translation + Word Search + Full Editor */}
+          <div className="lg:col-span-2 space-y-4">
+            <div className="s2t-card rounded-2xl p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab("sync")}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${tab === "sync" ? "s2t-pill-active" : "s2t-pill"}`}
+                  >
+                    💬 Lời chép đồng bộ (Nhảy theo âm thanh)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab("edit")}
+                    className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${tab === "edit" ? "s2t-pill-active" : "s2t-pill"}`}
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Hiệu đính toàn văn
+                  </button>
+                </div>
+
+                {/* AI Translation Buttons */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={translating}
+                    onClick={() => handleTranslate("en")}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "en" ? "s2t-pill-active" : "s2t-pill"}`}
+                  >
+                    <Languages className="h-3.5 w-3.5" /> {translating ? "Đang dịch..." : "Dịch → EN"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={translating}
+                    onClick={() => handleTranslate("vi")}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "vi" ? "s2t-pill-active" : "s2t-pill"}`}
+                  >
+                    <Languages className="h-3.5 w-3.5" /> Dịch → VI
+                  </button>
+                </div>
+              </div>
+
+              {tab === "sync" ? (
+                <>
+                  {/* In-Transcript Word Search */}
+                  <div className="relative">
+                    <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={wordQuery}
+                      onChange={(e) => setWordQuery(e.target.value)}
+                      placeholder="Tìm từ ngay trong lời chép bản ghi này (VD: An, FastAPI, Google Meet)..."
+                      className="w-full pl-9 pr-4 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                    />
+                  </div>
+
+                  {/* Multi-Speaker Synced Follow-Along Segments */}
+                  <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                    {segments.map((seg, idx) => {
+                      const spk = seg.speaker || "Người nói 1";
+                      const spkNum = uniqueSpeakers.indexOf(spk);
+                      const isActive = idx === activeIdx;
+                      const isFirst = spkNum % 2 === 0;
+                      if (wordQuery.trim() && !seg.text.toLowerCase().includes(wordQuery.trim().toLowerCase())) {
+                        return null;
+                      }
+                      return (
+                        <div
+                          key={idx}
+                          ref={(el) => { segRefs.current[idx] = el; }}
+                          onClick={() => seekTo(seg.start, true)}
+                          className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                            isActive
+                              ? "border-cyan-400 bg-gradient-to-r from-cyan-500/15 via-blue-500/15 to-violet-500/15 shadow-lg scale-[1.01]"
+                              : "border-border/70 bg-background/60 hover:border-cyan-500/45"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                isFirst
+                                  ? "bg-cyan-500/18 text-cyan-300 border border-cyan-400/40"
+                                  : "bg-violet-500/18 text-violet-300 border border-violet-400/40"
+                              }`}
+                            >
+                              ● {spk}
+                            </span>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {fmtTime(seg.start)} – {fmtTime(seg.end)} {isActive ? "🔊 Đang nói" : ""}
+                            </span>
+                          </div>
+                          <p
+                            className="text-sm leading-relaxed"
+                            dangerouslySetInnerHTML={{ __html: highlightText(seg.text, wordQuery) }}
+                          />
+                          {translatedSegs[idx] && (
+                            <p className="mt-2 pt-2 border-t border-border/50 text-xs text-cyan-300/90 italic">
+                              🌐 {translatedSegs[idx]}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {translatedFull && (
+                    <div className="rounded-xl p-3.5 border border-violet-500/30 bg-violet-500/8 text-xs space-y-1">
+                      <div className="font-bold s2t-gradient-text">
+                        🌐 Bản dịch toàn văn ({transLang?.toUpperCase()} · {transProvider})
+                      </div>
+                      <p className="text-foreground/90 leading-relaxed">{translatedFull}</p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <form onSubmit={handleSaveEdit} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-muted-foreground mb-1">Tiêu đề bản ghi</label>
+                    <input
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-muted-foreground mb-1">Nội dung lời chép (sửa &amp; cập nhật chỉ mục tìm kiếm ngay)</label>
+                    <textarea
+                      rows={10}
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-cyan-500/30 bg-background text-sm leading-relaxed"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {rec.transcript_edited_at ? `Hiệu đính gần nhất: ${rec.transcript_edited_at}` : "Bản nháp ASR"}
+                    </span>
+                    <button type="submit" className="s2t-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer">
+                      <Save className="h-4 w-4" /> Lưu lời chép
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+
+          {/* Right Sidebar: AI Summary + Speaker Rename + Timestamped Notes */}
+          <aside className="space-y-4">
+            {/* AI Summary */}
+            <div className="s2t-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm flex items-center gap-1.5"><Sparkles className="h-4 w-4" /> Tóm tắt AI</h3>
+                <span className="text-[11px] font-mono text-muted-foreground">{rec.ai_provider || "offline-vi"}</span>
+              </div>
+              <p className="text-xs leading-relaxed text-foreground/90">{rec.ai_summary || "Chưa có tóm tắt AI."}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {(rec.ai_tags || []).map((tg) => (
+                  <span key={tg} className="px-2 py-0.5 rounded-full text-[11px] font-semibold s2t-pill">#{tg}</span>
+                ))}
+              </div>
+              <button type="button" onClick={handleAnalyze} className="w-full py-1.5 rounded-xl text-xs font-semibold s2t-pill cursor-pointer">
+                ↻ Phân tích &amp; Tóm tắt AI lại
+              </button>
+            </div>
+
+            {/* Speaker Diarization Rename */}
+            <div className="s2t-card rounded-2xl p-4 space-y-2.5">
+              <h3 className="font-bold text-sm flex items-center gap-1.5"><Users className="h-4 w-4" /> Phân biệt Người nói</h3>
+              <p className="text-xs text-muted-foreground">Đổi tên hàng loạt cho toàn bộ phân đoạn &amp; tệp .SRT:</p>
+              {uniqueSpeakers.map((sp, idx) => (
+                <div key={sp} className="flex items-center gap-1.5">
+                  <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${idx % 2 === 0 ? "bg-cyan-400" : "bg-violet-400"}`} />
+                  <input
+                    type="text"
+                    value={speakerDrafts[sp] ?? sp}
+                    onChange={(e) => setSpeakerDrafts({ ...speakerDrafts, [sp]: e.target.value })}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-background text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRenameSpeaker(sp)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold s2t-pill cursor-pointer"
+                  >
+                    Đổi
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Timestamped Notes */}
+            <div className="s2t-card rounded-2xl p-4 space-y-3">
+              <h3 className="font-bold text-sm flex items-center gap-1.5"><StickyNote className="h-4 w-4" /> Ghi chú theo mốc thời gian</h3>
+              <form onSubmit={handleAddNote} className="space-y-2">
+                <textarea
+                  rows={2}
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder={`Ghi chú tại mốc ${fmtTime(curTime)}...`}
+                  className="w-full px-2.5 py-2 rounded-xl border border-cyan-500/30 bg-background text-xs"
+                />
+                <button type="submit" className="s2t-btn-primary w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                  <BookmarkPlus className="h-3.5 w-3.5" /> Lưu ghi chú tại {fmtTime(curTime)}
+                </button>
+              </form>
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {notes.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">Chưa có ghi chú nào.</p>
+                ) : (
+                  notes.map((n) => (
+                    <div key={n.id} className="p-2.5 rounded-xl bg-background/70 border border-border/70 text-xs space-y-1">
+                      <div className="flex items-center justify-between">
+                        <button type="button" onClick={() => seekTo(n.start_time, true)} className="font-mono font-bold text-cyan-400 hover:underline cursor-pointer">
+                          ⏱ {fmtTime(n.start_time)}
+                        </button>
+                        <button type="button" onClick={() => handleDeleteNote(n.id)} className="p-1 hover:text-red-400 cursor-pointer">
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <p className="text-foreground/90">{n.content}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  );
 }

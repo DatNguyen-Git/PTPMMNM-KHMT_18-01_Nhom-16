@@ -335,6 +335,14 @@ export function Dashboard() {
               </button>
               <button
                 type="button"
+                onClick={() => navigate("/schedules")}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium border border-cyan-500/30 bg-background/60 hover:bg-accent cursor-pointer"
+              >
+                <Clock className="h-4 w-4" />
+                Lịch hẹn &amp; Meet/Discord
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate("/settings")}
                 className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium border border-cyan-500/30 bg-background/60 hover:bg-accent cursor-pointer"
               >

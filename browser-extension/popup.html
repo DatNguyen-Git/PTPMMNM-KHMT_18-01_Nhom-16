@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>S2T Call Recorder</title>
+  <style>
+    body { width: 340px; margin: 0; padding: 16px; font-family: "Inter", system-ui, sans-serif; background: #070b14; color: #f1f5f9; }
+    .head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .head img { height: 32px; width: auto; }
+    .head h1 { margin: 0; font-size: 1rem; background: linear-gradient(135deg,#22d3ee,#60a5fa,#a78bfa); -webkit-background-clip: text; color: transparent; }
+    .badge { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(6,182,212,0.16); color: #67e8f9; border: 1px solid rgba(6,182,212,0.3); display: inline-block; margin-bottom: 10px; }
+    label { display: block; font-size: 12px; color: #94a3b8; margin: 8px 0 4px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid #1e2d4a; background: #0e1526; color: #f1f5f9; font: inherit; font-size: 13px; }
+    .timer { font-family: monospace; font-size: 1.5rem; font-weight: 700; text-align: center; margin: 12px 0; color: #22d3ee; }
+    .btn { width: 100%; padding: 10px; border: 0; border-radius: 10px; font: inherit; font-weight: 700; cursor: pointer; color: #fff; background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 52%, #8b5cf6 100%); }
+    .btn.stop { background: #dc2626; }
+    .status { font-size: 12px; color: #94a3b8; margin-top: 10px; line-height: 1.45; }
+    a { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <img src="s2t-logo.png" alt="S2T">
+    <div>
+      <h1>S2T Call Recorder</h1>
+      <div style="font-size:11px;color:#94a3b8">Google Meet · Discord · Zoom · Teams</div>
+    </div>
+  </div>
+  <div id="platformBadge" class="badge">Đang kiểm tra tab hiện tại...</div>
+  <label for="apiBase">Địa chỉ máy chủ S2T</label>
+  <input id="apiBase" type="text" value="http://127.0.0.1:8000">
+  <label for="callTitle">Tên cuộc họp / bản ghi</label>
+  <input id="callTitle" type="text" placeholder="VD: Họp nhóm Google Meet">
+  <div id="timer" class="timer">00:00</div>
+  <button id="toggleBtn" class="btn">🎙 Bắt đầu thu âm tab cuộc gọi</button>
+  <div id="status" class="status">Bấm bắt đầu để thu âm thanh từ tab Google Meet / Discord hiện tại và tự động lưu vào S2T.</div>
+  <script src="popup.js"></script>
+</body>
+</html>
