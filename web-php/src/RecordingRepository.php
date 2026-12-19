@@ -370,7 +370,7 @@ final class RecordingRepository
             'transcript_edited_at' => $row['transcript_edited_at'] !== null ? (string)$row['transcript_edited_at'] : null,
             'snippet_html' => SearchService::buildSnippetHtml($effective, $query),
             'audio_url' => $base . '/audio.php?id=' . (int)$row['id'],
-            'detail_url' => $base . '/?recording_id=' . (int)$row['id'],
+            'detail_url' => $base . '/audio/' . (int)$row['id'],
             'created_at' => (string)$row['created_at'],
             'updated_at' => (string)$row['updated_at'],
         ];
