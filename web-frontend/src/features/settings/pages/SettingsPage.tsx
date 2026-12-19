@@ -58,7 +58,7 @@ export function Settings() {
             Settings
           </h1>
           <p className="text-[var(--text-secondary)]">
-            Manage your account settings and transcription profiles.
+            Quản lý cấu hình hệ thống S2T, mô hình nhận dạng giọng nói và AI.
           </p>
         </div>
 
@@ -75,7 +75,7 @@ export function Settings() {
               className="flex items-center justify-center gap-2 h-9 py-1.5 data-[state=active]:bg-[var(--bg-card)] data-[state=active]:shadow-sm data-[state=active]:text-[var(--text-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] font-medium rounded-lg text-xs sm:text-sm transition-all"
             >
               <SettingsIcon className="h-4 w-4" />
-              <span className="hidden sm:inline">Transcription</span>
+              <span className="hidden sm:inline">Nhận dạng giọng nói</span>
             </TabsTrigger>
             <TabsTrigger
               value="account"
@@ -83,7 +83,7 @@ export function Settings() {
               className="flex items-center justify-center gap-2 h-9 py-1.5 data-[state=active]:bg-[var(--bg-card)] data-[state=active]:shadow-sm data-[state=active]:text-[var(--text-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] font-medium rounded-lg text-xs sm:text-sm transition-all"
             >
               <User className="h-4 w-4" />
-              <span className="hidden sm:inline">Account</span>
+              <span className="hidden sm:inline">Tài khoản</span>
             </TabsTrigger>
             <TabsTrigger
               value="apikeys"
@@ -91,7 +91,7 @@ export function Settings() {
               className="flex items-center justify-center gap-2 h-9 py-1.5 data-[state=active]:bg-[var(--bg-card)] data-[state=active]:shadow-sm data-[state=active]:text-[var(--text-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] font-medium rounded-lg text-xs sm:text-sm transition-all"
             >
               <Key className="h-4 w-4" />
-              <span className="hidden sm:inline">API Keys</span>
+              <span className="hidden sm:inline">Khóa API</span>
             </TabsTrigger>
             <TabsTrigger
               value="llms"
@@ -99,7 +99,7 @@ export function Settings() {
               className="flex items-center justify-center gap-2 h-9 py-1.5 data-[state=active]:bg-[var(--bg-card)] data-[state=active]:shadow-sm data-[state=active]:text-[var(--text-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] font-medium rounded-lg text-xs sm:text-sm transition-all"
             >
               <Bot className="h-4 w-4" />
-              <span className="hidden sm:inline">LLMs</span>
+              <span className="hidden sm:inline">Mô hình AI (LLM)</span>
             </TabsTrigger>
             <TabsTrigger
               value="summary"
@@ -107,7 +107,7 @@ export function Settings() {
               className="flex items-center justify-center gap-2 h-9 py-1.5 data-[state=active]:bg-[var(--bg-card)] data-[state=active]:shadow-sm data-[state=active]:text-[var(--text-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] font-medium rounded-lg text-xs sm:text-sm transition-all"
             >
               <FileText className="h-4 w-4" />
-              <span className="hidden sm:inline">Summary</span>
+              <span className="hidden sm:inline">Tóm tắt AI</span>
             </TabsTrigger>
             <TabsTrigger
               value="cli"
@@ -115,7 +115,7 @@ export function Settings() {
               className="flex items-center justify-center gap-2 h-9 py-1.5 data-[state=active]:bg-[var(--bg-card)] data-[state=active]:shadow-sm data-[state=active]:text-[var(--text-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] font-medium rounded-lg text-xs sm:text-sm transition-all"
             >
               <Terminal className="h-4 w-4" />
-              <span className="hidden sm:inline">CLI Watcher</span>
+              <span className="hidden sm:inline">Theo dõi thư mục</span>
             </TabsTrigger>
           </TabsList>
 

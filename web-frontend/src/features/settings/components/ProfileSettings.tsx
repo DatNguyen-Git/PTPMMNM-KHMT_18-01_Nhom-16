@@ -243,10 +243,10 @@ export function ProfileSettings() {
 				<div className="mb-4">
 					<div className="flex items-center space-x-2 mb-2">
 						<Settings className="h-5 w-5 text-[var(--brand-solid)]" />
-						<h3 className="text-lg font-medium text-[var(--text-primary)]">Auto-Transcription</h3>
+						<h3 className="text-lg font-medium text-[var(--text-primary)]">Tự động chép lời</h3>
 					</div>
 					<p className="text-sm text-[var(--text-secondary)]">
-						Configure automatic transcription behavior for uploaded files.
+						Thiết lập tự động nhận dạng giọng nói ngay khi tải tệp lên S2T.
 					</p>
 				</div>
 
@@ -262,7 +262,7 @@ export function ProfileSettings() {
 								Automatic Transcription on Upload
 							</Label>
 							<p className="text-sm text-[var(--text-secondary)] mt-1">
-								When enabled, uploaded audio files will automatically be queued for transcription using your default profile.
+								Khi bật, mọi tệp âm thanh tải lên S2T sẽ tự động được đưa vào hàng đợi chép lời using your default profile.
 							</p>
 						</div>
 						<Switch
