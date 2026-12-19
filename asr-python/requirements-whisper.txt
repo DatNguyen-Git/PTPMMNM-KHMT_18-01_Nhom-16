@@ -1,0 +1,3 @@
+# Optional CPU-optimized CTranslate2 Whisper engine (runs int8 on CPU, ~75-150MB RAM for tiny/base)
+# Install via: pip install -r requirements-whisper.txt
+faster-whisper>=1.1.0
