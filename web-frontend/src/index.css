@@ -423,3 +423,75 @@ body[style*="padding"] {
 .chat-sidebar {
   @apply font-sans text-sm;
 }
+
+/* S2T BRAND THEME OVERRIDE (Matches S2T Cyan #06B6D4 -> Blue #3B82F6 -> Violet #8B5CF6 Logo) */
+:root {
+  --s2t-cyan: #06b6d4;
+  --s2t-blue: #3b82f6;
+  --s2t-violet: #8b5cf6;
+  --s2t-gradient: linear-gradient(135deg, #06b6d4 0%, #3b82f6 52%, #8b5cf6 100%);
+  --background: #f6f9ff;
+  --foreground: #0b1324;
+  --card: #ffffff;
+  --card-foreground: #0b1324;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --ring: #06b6d4;
+  --accent: #e0f2fe;
+  --accent-foreground: #0c4a6e;
+  --border: #dbe7f5;
+}
+
+.dark {
+  --s2t-cyan: #22d3ee;
+  --s2t-blue: #60a5fa;
+  --s2t-violet: #a78bfa;
+  --background: #070b14;
+  --foreground: #f1f5f9;
+  --card: #0e1526;
+  --card-foreground: #f1f5f9;
+  --popover: #0e1526;
+  --popover-foreground: #f1f5f9;
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --secondary: #151f36;
+  --secondary-foreground: #e2e8f0;
+  --muted: #131c31;
+  --muted-foreground: #94a3b8;
+  --accent: #172544;
+  --accent-foreground: #e0f2fe;
+  --border: #1e2d4a;
+  --input: #1e2d4a;
+  --ring: #22d3ee;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.dark body {
+  background-image:
+    radial-gradient(600px circle at 12% 0%, rgba(6, 182, 212, 0.11), transparent 60%),
+    radial-gradient(650px circle at 88% 4%, rgba(139, 92, 246, 0.12), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* Brand gradient accent for primary CTA buttons & focus rings */
+button[class*="bg-blue-600"],
+button[class*="bg-orange-"],
+button[class*="bg-amber-600"] {
+  background-image: var(--s2t-gradient) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+button[class*="bg-blue-600"]:hover,
+button[class*="bg-orange-"]:hover {
+  filter: brightness(1.08);
+}
+
+/* Brand highlight selection */
+::selection {
+  background: rgba(6, 182, 212, 0.32);
+  color: inherit;
+}
