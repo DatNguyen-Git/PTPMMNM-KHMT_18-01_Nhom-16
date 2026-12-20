@@ -121,17 +121,24 @@ export function AudioDetailView() {
   const [gRep, setGRep] = useState('');
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [ytActive, setYtActive] = useState(false);
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const sendYtCmd = (func: string, args: unknown[] = []) => {
+    try {
+      ytIframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "*");
+    } catch {}
+  };
   const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
+      const prov = saved.provider && saved.provider !== "local" ? saved.provider : "gemini";
       return {
-        provider: saved.provider || "local",
+        provider: prov,
         api_key: saved.api_key || "",
         ollama_url: saved.ollama_url || "http://127.0.0.1:11434",
         ollama_model: saved.ollama_model || "qwen2.5:1.5b",
       };
     } catch {
-      return { provider: "local", api_key: "", ollama_url: "http://127.0.0.1:11434", ollama_model: "qwen2.5:1.5b" };
+      return { provider: "gemini", api_key: "", ollama_url: "http://127.0.0.1:11434", ollama_model: "qwen2.5:1.5b" };
     }
   });
   const [peaks, setPeaks] = useState<number[]>([]);
@@ -312,15 +319,28 @@ export function AudioDetailView() {
   const seekTo = (t: number, autoPlay = true) => {
     const el = audioRef.current;
     if (!el) return;
-    el.currentTime = Math.max(0, t);
-    setCurTime(Math.max(0, t));
+    const target = Math.max(0, t);
+    el.currentTime = target;
+    setCurTime(target);
+    if (rec?.media_type === "youtube" && rec?.youtube_id) {
+      if (autoPlay && !ytActive) setYtActive(true);
+      sendYtCmd("mute");
+      sendYtCmd("seekTo", [target, true]);
+      if (autoPlay) sendYtCmd("playVideo");
+    }
     if (autoPlay) el.play().catch(() => {});
   };
 
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
-    if (el.paused) el.play().catch(() => {}); else el.pause();
+    if (el.paused) {
+      if (rec?.media_type === "youtube" && rec?.youtube_id && !ytActive) setYtActive(true);
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+      sendYtCmd("pauseVideo");
+    }
   };
 
   useEffect(() => {
@@ -774,8 +794,17 @@ export function AudioDetailView() {
             <div className="rounded-xl overflow-hidden border border-cyan-500/30 bg-black aspect-video max-h-[340px] w-full relative">
               {ytActive ? (
                 <iframe
-                  src={`https://www.youtube-nocookie.com/embed/${rec.youtube_id}?autoplay=1&rel=0`}
+                  ref={ytIframeRef}
+                  src={`https://www.youtube-nocookie.com/embed/${rec.youtube_id}?autoplay=1&mute=1&enablejsapi=1&playsinline=1&rel=0`}
                   title={rec.title}
+                  onLoad={() => {
+                    sendYtCmd("mute");
+                    sendYtCmd("setPlaybackRate", [speed]);
+                    if (audioRef.current && !audioRef.current.paused) {
+                      sendYtCmd("seekTo", [audioRef.current.currentTime, true]);
+                      sendYtCmd("playVideo");
+                    }
+                  }}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                   className="w-full h-full"
@@ -783,9 +812,12 @@ export function AudioDetailView() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => setYtActive(true)}
+                  onClick={() => {
+                    setYtActive(true);
+                    audioRef.current?.play().catch(() => {});
+                  }}
                   className="w-full h-full relative group cursor-pointer block"
-                  title="Bấm để phát video YouTube (YouTube Lite — siêu nhẹ)"
+                  title="Bấm để phát đồng thời Video YouTube, Audio & Transcript"
                 >
                   <img
                     src={`https://i.ytimg.com/vi/${rec.youtube_id}/hqdefault.jpg`}
@@ -805,8 +837,20 @@ export function AudioDetailView() {
           <audio
             ref={(el) => { audioRef.current = el; }}
             src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
+            onPlay={() => {
+              setPlaying(true);
+              if (rec?.media_type === "youtube" && rec?.youtube_id) {
+                if (!ytActive) setYtActive(true);
+                sendYtCmd("mute");
+                sendYtCmd("seekTo", [audioRef.current?.currentTime || 0, true]);
+                sendYtCmd("setPlaybackRate", [speed]);
+                sendYtCmd("playVideo");
+              }
+            }}
+            onPause={() => {
+              setPlaying(false);
+              sendYtCmd("pauseVideo");
+            }}
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
             onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
             className="hidden"
@@ -831,6 +875,7 @@ export function AudioDetailView() {
                   const v = Math.max(0.5, Number((speed - 0.25).toFixed(2)));
                   setSpeed(v);
                   if (audioRef.current) audioRef.current.playbackRate = v;
+                  sendYtCmd("setPlaybackRate", [v]);
                 }}
                 className="px-2 py-1.5 text-xs font-bold hover:bg-accent cursor-pointer"
                 title="Giảm tốc độ"
@@ -843,6 +888,7 @@ export function AudioDetailView() {
                   const v = Number(e.target.value);
                   setSpeed(v);
                   if (audioRef.current) audioRef.current.playbackRate = v;
+                  sendYtCmd("setPlaybackRate", [v]);
                 }}
                 aria-label="Tốc độ phát"
                 className="px-1.5 py-1.5 bg-transparent font-mono text-xs font-bold focus:outline-none"
@@ -855,6 +901,7 @@ export function AudioDetailView() {
                   const v = Math.min(2.5, Number((speed + 0.25).toFixed(2)));
                   setSpeed(v);
                   if (audioRef.current) audioRef.current.playbackRate = v;
+                  sendYtCmd("setPlaybackRate", [v]);
                 }}
                 className="px-2 py-1.5 text-xs font-bold hover:bg-accent cursor-pointer"
                 title="Tăng tốc độ"
@@ -979,31 +1026,15 @@ export function AudioDetailView() {
                   </button>
                 </div>
 
-                {/* AI Translation Buttons */}
+                {/* AI Provider Config */}
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={translating}
-                    onClick={() => requestAiAction({ type: "translate", target: "en" })}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "en" ? "s2t-pill-active" : "s2t-pill"}`}
-                  >
-                    <Languages className="h-3.5 w-3.5" /> {translating ? "Đang dịch..." : "Dịch → EN"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={translating}
-                    onClick={() => requestAiAction({ type: "translate", target: "vi" })}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "vi" ? "s2t-pill-active" : "s2t-pill"}`}
-                  >
-                    <Languages className="h-3.5 w-3.5" /> Dịch → VI
-                  </button>
                   <button
                     type="button"
                     onClick={() => setAiModalOpen(true)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 cursor-pointer"
-                    title="Chọn Model AI Local nhẹ hoặc nhập API Key miễn phí (Gemini / Groq / Ollama)"
+                    title="Chọn Model AI (Google Gemini / Groq / Ollama Local)"
                   >
-                    <KeyRound className="h-3.5 w-3.5" /> {aiCfg.provider === "local" ? "AI: Local" : `AI: ${aiCfg.provider.toUpperCase()}`}
+                    <KeyRound className="h-3.5 w-3.5" /> AI: {aiCfg.provider.toUpperCase()}
                   </button>
                 </div>
               </div>
@@ -1283,11 +1314,10 @@ export function AudioDetailView() {
               <button type="button" onClick={() => setAiModalOpen(false)} className="p-1 rounded-lg hover:bg-accent cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Chọn <strong>Dùng sẵn Local/Miễn phí</strong> để chạy trên mọi thiết bị kể cả điện thoại (0 MB RAM), hoặc nhập API Key miễn phí của bạn (chỉ lưu trong trình duyệt).
+              Chọn nhà cung cấp AI (<strong>Google Gemini Free API</strong>, <strong>Groq Free</strong> hoặc <strong>Ollama Local</strong>) và nhập API Key / địa chỉ máy chủ (chỉ lưu trong trình duyệt).
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {[
-                { id: "local", label: "🤖 Dùng sẵn Local / Mobile (0 key)" },
                 { id: "gemini", label: "✨ Google Gemini Free API" },
                 { id: "groq", label: "⚡ Groq Free (Llama 3.3 70B)" },
                 { id: "ollama", label: "💻 Ollama Local (Qwen2.5 / Gemma3)" },
