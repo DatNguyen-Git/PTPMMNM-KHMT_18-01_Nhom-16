@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { ArrowLeft, Eye, EyeOff, Mic, Square, SlidersHorizontal, Radio } from "lucide-react";
+
+type BgMode = "glass" | "transparent" | "chroma";
+type Preset = "livestream" | "meeting" | "classroom" | "calls";
+
+const PRESETS: Record<Preset, { label: string; fontSize: number; align: "center" | "left"; bg: BgMode; opacity: number }> = {
+  livestream: { label: "Livestream (OBS)", fontSize: 28, align: "center", bg: "chroma", opacity: 82 },
+  meeting: { label: "Cuộc họp", fontSize: 22, align: "left", bg: "glass", opacity: 88 },
+  classroom: { label: "Lớp học", fontSize: 32, align: "center", bg: "glass", opacity: 92 },
+  calls: { label: "Cuộc gọi", fontSize: 24, align: "left", bg: "transparent", opacity: 80 },
+};
+
+const LANG_LABEL: Record<string, string> = {
+  vi: "VI", en: "EN", ja: "JA", ko: "KO", zh: "ZH", fr: "FR",
+};
+
+export function OverlayPage() {
+  const { audioId } = useParams();
+  const navigate = useNavigate();
+  const [preset, setPreset] = useState<Preset>("livestream");
+  const [bgMode, setBgMode] = useState<BgMode>("glass");
+  const [fontSize, setFontSize] = useState(26);
+  const [opacity, setOpacity] = useState(86);
+  const [hideControls, setHideControls] = useState(false);
+
+  const [speaker, setSpeaker] = useState("S2T Realtime");
+  const [text, setText] = useState("Đang chờ phụ đề đồng bộ từ S2T (hoặc bấm Thu Live)...");
+  const [translations, setTranslations] = useState<Record<string, string>>({});
+  const [liveOn, setLiveOn] = useState(false);
+  const [liveLang, setLiveLang] = useState<"vi-VN" | "en-US">("vi-VN");
+  const recRef = useRef<any>(null);
+
+  useEffect(() => {
+    const ch = new BroadcastChannel("s2t-overlay-sync");
+    ch.onmessage = (ev) => {
+      const d = ev.data || {};
+      if (audioId && d.audioId && String(d.audioId) !== String(audioId)) return;
+      if (d.speaker) setSpeaker(d.speaker);
+      if (d.text) setText(d.text);
+      if (d.translations && typeof d.translations === "object") {
+        setTranslations(d.translations);
+      }
+    };
+    return () => ch.close();
+  }, [audioId]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "h" && document.activeElement?.tagName !== "INPUT") {
+        setHideControls((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const applyPreset = (p: Preset) => {
+    setPreset(p);
+    setFontSize(PRESETS[p].fontSize);
+    setBgMode(PRESETS[p].bg);
+    setOpacity(PRESETS[p].opacity);
+  };
+
+  const toggleLiveMic = () => {
+    if (liveOn) {
+      try { recRef.current?.stop(); } catch {}
+      recRef.current = null;
+      setLiveOn(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setText("Trình duyệt chưa hỗ trợ Web Speech API — dùng Chrome/Edge để bật phụ đề trực tiếp.");
+      return;
+    }
+    const sr = new SR();
+    sr.lang = liveLang;
+    sr.continuous = true;
+    sr.interimResults = true;
+    sr.onresult = (ev: any) => {
+      const last = ev.results[ev.results.length - 1];
+      const t = String(last?.[0]?.transcript || "").trim();
+      if (t) {
+        setSpeaker(liveLang === "vi-VN" ? "Trực tiếp (VN)" : "Live (EN)");
+        setText(t);
+      }
+    };
+    sr.onend = () => setLiveOn(false);
+    recRef.current = sr;
+    sr.start();
+    setLiveOn(true);
+  };
+
+  const rootBg =
+    bgMode === "chroma"
+      ? "#00b140"
+      : bgMode === "transparent"
+      ? "transparent"
+      : "#090d16";
+
+  const alignCls = PRESETS[preset].align === "center" ? "text-center items-center" : "text-left items-start";
+
+  return (
+    <div style={{ backgroundColor: rootBg }} className="min-h-screen w-full flex flex-col justify-between p-5 transition-colors duration-300">
+      {!hideControls ? (
+        <header className="max-w-5xl w-full mx-auto rounded-2xl bg-slate-950/90 border border-slate-800 px-4 py-3 text-slate-100 flex flex-wrap items-center justify-between gap-3 shadow-xl backdrop-blur">
+          <div className="flex items-center gap-2.5">
+            <button type="button" onClick={() => navigate(audioId ? `/audio/${audioId}` : "/")} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold cursor-pointer">
+              <ArrowLeft className="h-3.5 w-3.5" /> Quay lại S2T
+            </button>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-400">
+              <Radio className="h-3.5 w-3.5" /> OBS Browser-Source Overlay (Luna Mode)
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(Object.keys(PRESETS) as Preset[]).map((k) => (
+              <button key={k} type="button" onClick={() => applyPreset(k)} className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${preset === k ? "bg-gradient-to-r from-cyan-500 to-violet-500 text-white" : "bg-slate-900 border border-slate-700 text-slate-300 hover:text-white"}`}>
+                {PRESETS[k].label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select value={bgMode} onChange={(e) => setBgMode(e.target.value as BgMode)} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs">
+              <option value="glass">Nền tối Studio</option>
+              <option value="chroma">Phông xanh OBS (#00b140)</option>
+              <option value="transparent">Trong suốt (Transparent)</option>
+            </select>
+            <label className="inline-flex items-center gap-1 text-slate-300">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <input type="range" min={18} max={46} value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="w-16 accent-cyan-400" />
+              <span className="font-mono w-7">{fontSize}</span>
+            </label>
+            <select value={liveLang} onChange={(e) => setLiveLang(e.target.value as "vi-VN" | "en-US")} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs">
+              <option value="vi-VN">Mic VN</option>
+              <option value="en-US">Mic EN</option>
+            </select>
+            <button type="button" onClick={toggleLiveMic} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${liveOn ? "bg-rose-600 text-white" : "bg-cyan-500 text-slate-950"}`}>
+              {liveOn ? <Square className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+              {liveOn ? "Dừng" : "Thu Live"}
+            </button>
+            <button type="button" onClick={() => setHideControls(true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-xs cursor-pointer" title="Nhấn H để ẩn/hiện thanh điều khiển khi quay OBS">
+              <EyeOff className="h-3.5 w-3.5" /> Ẩn (H)
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div className="flex justify-end">
+          <button type="button" onClick={() => setHideControls(false)} className="opacity-25 hover:opacity-100 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 text-white text-xs cursor-pointer transition">
+            <Eye className="h-3.5 w-3.5" /> Hiện thanh (H)
+          </button>
+        </div>
+      )}
+
+      <main className={`max-w-5xl w-full mx-auto mb-6 flex flex-col ${alignCls}`}>
+        <div style={{ backgroundColor: `rgba(11, 15, 23, ${opacity / 100})` }} className="w-full rounded-2xl border border-cyan-500/35 px-7 py-5 shadow-2xl backdrop-blur-md space-y-2.5 s2t-animate-in">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-400">
+              <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
+              {speaker}
+            </span>
+            <span className="text-[11px] font-mono text-slate-400">S2T Overlay · {PRESETS[preset].label}</span>
+          </div>
+          <p style={{ fontSize: `${fontSize}px`, lineHeight: 1.38 }} className="font-bold text-white tracking-tight">
+            {text}
+          </p>
+          {Object.keys(translations).length > 0 && (
+            <div className="pt-2.5 border-t border-slate-700/70 space-y-1.5">
+              {Object.entries(translations).map(([lang, line]) => (
+                <div key={lang} style={{ fontSize: `${Math.max(16, Math.round(fontSize * 0.76))}px` }} className="text-violet-200 font-medium leading-snug">
+                  <span className="inline-block mr-2 px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-200 text-xs font-mono align-middle">
+                    {LANG_LABEL[lang] || lang.toUpperCase()}
+                  </span>
+                  {line}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

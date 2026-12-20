@@ -562,3 +562,36 @@ mark {
   border-radius: 4px;
   font-weight: 700;
 }
+
+
+/* === S2T v6.0 Craft Studio Motion (Descript / Linear / Luna-Translator inspired) === */
+@keyframes s2tFadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes s2tEqBar {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+.s2t-animate-in {
+  animation: s2tFadeUp 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.s2t-studio-card {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, box-shadow 220ms ease;
+}
+.s2t-studio-card:hover {
+  transform: translateY(-2px);
+}
+.s2t-eq-bar {
+  display: inline-block;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #06b6d4, #8b5cf6);
+  transform-origin: bottom;
+  animation: s2tEqBar 900ms ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .s2t-animate-in, .s2t-eq-bar { animation: none !important; }
+  .s2t-studio-card { transition: none !important; }
+}
