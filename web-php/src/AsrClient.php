@@ -102,6 +102,18 @@ final class AsrClient
         return self::postJson($url, $payload, 30);
     }
 
+    public static function translateMulti(string $text, array $segments, array $targetLangs, array $glossary = [], array $aiCfg = []): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/translate-multi';
+        $payload = array_merge([
+            'text' => $text,
+            'segments' => $segments,
+            'target_langs' => array_values($targetLangs),
+            'glossary' => array_values($glossary),
+        ], $aiCfg);
+        return self::postJson($url, $payload, 45);
+    }
+
     public static function semanticRank(string $query, array $documents): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/semantic-search';
