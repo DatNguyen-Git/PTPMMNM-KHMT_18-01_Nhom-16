@@ -983,22 +983,6 @@ export function AudioDetailView() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={translating}
-                    onClick={() => requestAiAction({ type: "translate", target: "en" })}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "en" ? "s2t-pill-active" : "s2t-pill"}`}
-                  >
-                    <Languages className="h-3.5 w-3.5" /> {translating ? "Đang dịch..." : "Dịch → EN"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={translating}
-                    onClick={() => requestAiAction({ type: "translate", target: "vi" })}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${transLang === "vi" ? "s2t-pill-active" : "s2t-pill"}`}
-                  >
-                    <Languages className="h-3.5 w-3.5" /> Dịch → VI
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setAiModalOpen(true)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 cursor-pointer"
                     title="Chọn Model AI Local nhẹ hoặc nhập API Key miễn phí (Gemini / Groq / Ollama)"
