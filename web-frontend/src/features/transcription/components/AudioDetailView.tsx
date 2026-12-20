@@ -120,6 +120,7 @@ export function AudioDetailView() {
   const [gFind, setGFind] = useState('');
   const [gRep, setGRep] = useState('');
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [ytActive, setYtActive] = useState(false);
   const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
@@ -770,39 +771,46 @@ export function AudioDetailView() {
         {/* Sticky Pro Audio Waveform Player */}
         <section className="s2t-card rounded-2xl p-4 space-y-3">
           {rec.media_type === "youtube" && rec.youtube_id && (
-            <div className="rounded-xl overflow-hidden border border-cyan-500/30 bg-black aspect-video max-h-[340px] w-full">
-              <iframe
-                src={`https://www.youtube.com/embed/${rec.youtube_id}?rel=0&enablejsapi=1`}
-                title={rec.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="w-full h-full"
-              />
+            <div className="rounded-xl overflow-hidden border border-cyan-500/30 bg-black aspect-video max-h-[340px] w-full relative">
+              {ytActive ? (
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${rec.youtube_id}?autoplay=1&rel=0`}
+                  title={rec.title}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="w-full h-full"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setYtActive(true)}
+                  className="w-full h-full relative group cursor-pointer block"
+                  title="Bấm để phát video YouTube (YouTube Lite — siêu nhẹ)"
+                >
+                  <img
+                    src={`https://i.ytimg.com/vi/${rec.youtube_id}/hqdefault.jpg`}
+                    alt={rec.title}
+                    loading="lazy"
+                    className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition"
+                  />
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/15 transition">
+                    <span className="s2t-btn-primary h-14 w-14 rounded-full flex items-center justify-center shadow-2xl">
+                      <Play className="h-6 w-6 ml-0.5" />
+                    </span>
+                  </span>
+                </button>
+              )}
             </div>
           )}
-          {rec.media_type === "video" || (rec.mime_type || "").startsWith("video/") ? (
-            <video
-              ref={(el) => { audioRef.current = el; }}
-              src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
-              controls
-              playsInline
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
-              onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
-              className="w-full max-h-[360px] rounded-xl bg-black border border-cyan-500/30"
-            />
-          ) : (
-            <audio
-              ref={(el) => { audioRef.current = el; }}
-              src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
-              onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
-              className="hidden"
-            />
-          )}
+          <audio
+            ref={(el) => { audioRef.current = el; }}
+            src={`/audio.php?id=${rec.id}${useEnhanced ? "&enhanced=1" : ""}`}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || rec.duration_sec)}
+            onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
+            className="hidden"
+          />
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={togglePlay} className="s2t-btn-primary h-11 w-11 rounded-full flex items-center justify-center cursor-pointer">
               {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
