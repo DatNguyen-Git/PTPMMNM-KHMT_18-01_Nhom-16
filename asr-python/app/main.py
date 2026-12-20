@@ -796,3 +796,54 @@ def classify_batch(req: ClassifyBatchRequest) -> dict:
             "confidence": round(min(0.99, 0.65 + best_hits * 0.1), 2),
         })
     return {"ok": True, "engine": "s2t-ai-classifier-v5", "classified": results}
+
+
+class GlossaryRule(BaseModel):
+    find: str
+    replace: str
+
+
+class TranslateMultiRequest(BaseModel):
+    text: str
+    segments: list = []
+    target_langs: list[str] = ["en", "ja"]
+    glossary: list[GlossaryRule] = []
+    provider: str = "auto"
+    api_key: str = ""
+    ollama_url: str = ""
+    ollama_model: str = ""
+
+
+def _apply_glossary(text: str, rules: list[GlossaryRule]) -> str:
+    out = text or ""
+    for r in rules:
+        f = (r.find or "").strip()
+        if f:
+            out = _re.sub(_re.escape(f), r.replace or "", out, flags=_re.IGNORECASE)
+    return out
+
+
+@app.post("/translate-multi")
+def translate_multi(req: TranslateMultiRequest) -> dict:
+    """Simultaneous multi-language translation (up to 3 languages) with Glossary term enforcement (Luna-Translator inspired)."""
+    allowed = {"vi", "en", "ja", "ko", "zh", "fr"}
+    langs = [l.lower().strip() for l in (req.target_langs or []) if l.lower().strip() in allowed][:3]
+    if not langs:
+        langs = ["en"]
+    clean_text = _apply_glossary(req.text, req.glossary)
+    clean_segs = [
+        {**s, "text": _apply_glossary(str(s.get("text", "")), req.glossary)} if isinstance(s, dict) else s
+        for s in (req.segments or [])
+    ]
+    results = {}
+    for lang in langs:
+        res = translate_with_config(
+            clean_text, clean_segs, lang,
+            req.provider, req.api_key, req.ollama_url, req.ollama_model
+        )
+        res["translated_text"] = _apply_glossary(str(res.get("translated_text", "")), req.glossary)
+        for seg in res.get("translated_segments") or []:
+            if isinstance(seg, dict) and "translated_text" in seg:
+                seg["translated_text"] = _apply_glossary(str(seg["translated_text"]), req.glossary)
+        results[lang] = res
+    return {"ok": True, "langs": langs, "results": results}

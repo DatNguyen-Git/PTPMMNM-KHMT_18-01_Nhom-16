@@ -64,3 +64,5 @@ Dự án tuân thủ đầy đủ kiểm kê **4 lớp giấy phép** theo yêu 
 | **Google FLEURS** (`vi_vn`, `en_us` real human speech) | Google Research | CC-BY-4.0 | https://huggingface.co/datasets/google/fleurs |
 | **Microsoft DNS-Challenge** (Interspeech 2020 real noisy recordings) | Microsoft Corporation | CC-BY-4.0 | https://github.com/microsoft/DNS-Challenge |
 | **WeSpeaker / 3D-Speaker ONNX Diarization** (kiến trúc tham khảo phân tách người nói theo đặc trưng giọng) | `FoxNoseTech/diarize` & `k2-fsa/sherpa-onnx` | Apache-2.0 | https://github.com/FoxNoseTech/diarize |
+| **Luna-Translator** (kiến trúc tham khảo phiên dịch đồng thời, OBS `/overlay`, đa ngôn ngữ & Glossary) | `VUILabsAI/Luna-Translator` | Apache-2.0 | https://github.com/VUILabsAI/Luna-Translator |
+| **LiveCaptions-Translator / WhisperLive** (tham khảo phụ đề nổi & streaming) | `SakiRinn` / `Collabora` | MIT | https://github.com/SakiRinn/LiveCaptions-Translator |

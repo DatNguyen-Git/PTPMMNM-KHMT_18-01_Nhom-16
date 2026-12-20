@@ -45,6 +45,7 @@ services:
       DB_PASSWORD: voice_pass
       ASR_SERVICE_URL: http://asr:8001
       ASR_TIMEOUT_SECONDS: "120"
+      PHP_CLI_SERVER_WORKERS: "8"
       APP_BASE_URL: http://127.0.0.1:8000
     volumes:
       - ./storage:/var/www/html/storage
