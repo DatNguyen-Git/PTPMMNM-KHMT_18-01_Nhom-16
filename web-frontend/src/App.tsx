@@ -1,3 +1,4 @@
+import { OverlayPage } from "@/pages/OverlayPage";
 import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 
@@ -23,7 +24,9 @@ function App() {
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/audio/:audioId" element={<AudioDetailView />} />
-        <Route path="/schedules" element={<SchedulesPage />} />
+        <Route path="/overlay" element={<OverlayPage />} />
+          <Route path="/overlay/:audioId" element={<OverlayPage />} />
+          <Route path="/schedules" element={<SchedulesPage />} />
 
         <Route path="/settings" element={<Settings />} />
         <Route path="/settings/cli" element={<CLISettings />} />

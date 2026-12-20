@@ -22,6 +22,8 @@ import {
   VolumeX,
   Wand2,
   X,
+  BookOpen,
+  Radio,
 } from "lucide-react";
 import { Header } from "@/components/Header";
 import { FloatingTranscriptPiP } from "@/components/FloatingTranscriptPiP";
@@ -111,7 +113,13 @@ export function AudioDetailView() {
 
   // AI Engine & BYOK API Key config (stored only in browser localStorage)
   const [aiModalOpen, setAiModalOpen] = useState(false);
-  const [pendingAiAction, setPendingAiAction] = useState<{ type: 'translate'; target: 'en' | 'vi' } | { type: 'summarize' } | null>(null);
+  const [pendingAiAction, setPendingAiAction] = useState<{ type: 'translate'; target: 'en' | 'vi' } | { type: 'translate_multi'; targets: string[] } | { type: 'summarize' } | null>(null);
+  const [multiLangs, setMultiLangs] = useState<string[]>(['en', 'ja']);
+  const [multiSegs, setMultiSegs] = useState<Record<string, Record<number, string>>>({});
+  const [glossaryRules, setGlossaryRules] = useState<Array<{ find: string; replace: string }>>([]);
+  const [gFind, setGFind] = useState('');
+  const [gRep, setGRep] = useState('');
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
@@ -181,9 +189,20 @@ export function AudioDetailView() {
     }
   };
 
+  const loadGlossary = async () => {
+    try {
+      const r = await fetch("/api.php?action=glossary");
+      const j = await r.json();
+      if (j.ok && Array.isArray(j.data)) setGlossaryRules(j.data);
+    } catch {}
+  };
+
   useEffect(() => {
     loadAll();
+    loadGlossary();
   }, [audioId]);
+
+
 
   // Decode audio waveform peaks
   useEffect(() => {
@@ -303,6 +322,43 @@ export function AudioDetailView() {
     if (el.paused) el.play().catch(() => {}); else el.pause();
   };
 
+  useEffect(() => {
+    if (!rec || activeIdx < 0 || !segments[activeIdx]) return;
+    try {
+      const ch = new BroadcastChannel("s2t-overlay-sync");
+      const trMap: Record<string, string> = {};
+      if (transLang && translatedSegs[activeIdx]) trMap[transLang] = translatedSegs[activeIdx];
+      Object.entries(multiSegs).forEach(([lg, segMap]) => {
+        if (segMap[activeIdx]) trMap[lg] = segMap[activeIdx];
+      });
+      ch.postMessage({
+        audioId: rec.id,
+        title: rec.title,
+        speaker: segments[activeIdx].speaker || "Người nói 1",
+        text: segments[activeIdx].text,
+        translations: trMap,
+      });
+      ch.close();
+    } catch {}
+  }, [rec?.id, activeIdx, segments, translatedSegs, transLang, multiSegs]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (document.activeElement?.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key.toLowerCase() === "j") {
+        seekTo(curTime - 5, false);
+      } else if (e.key.toLowerCase() === "l") {
+        seekTo(curTime + 5, false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [curTime]);
+
   const handleTranslate = async (target: "en" | "vi", cfgOverride?: typeof aiCfg) => {
     if (!rec) return;
     setTranslating(true);
@@ -329,7 +385,72 @@ export function AudioDetailView() {
     }
   };
 
-  const requestAiAction = (act: { type: 'translate'; target: 'en' | 'vi' } | { type: 'summarize' }) => {
+  const handleTranslateMulti = async (targets: string[], cfgOverride?: typeof aiCfg) => {
+    if (!rec || !targets.length) return;
+    setTranslating(true);
+    try {
+      const res = await fetch(`/api.php?action=translate_multi&id=${rec.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: JSON.stringify({ target_langs: targets.slice(0, 3), ...(cfgOverride || aiCfg) }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "Dịch đa ngôn ngữ thất bại");
+      const results = json.data?.results || {};
+      const nextMulti: Record<string, Record<number, string>> = {};
+      Object.entries(results).forEach(([lg, data]: [string, any]) => {
+        const m: Record<number, string> = {};
+        (data?.translated_segments || []).forEach((s: any, i: number) => { m[i] = s.translated_text || ""; });
+        nextMulti[lg] = m;
+      });
+      setMultiSegs(nextMulti);
+      showToast(`Đã dịch đồng thời ${Object.keys(nextMulti).map((x) => x.toUpperCase()).join(" + ")}!`);
+    } catch (e: any) {
+      showToast(e?.message || "Lỗi dịch đa ngôn ngữ");
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleSpeakText = (txt: string, langCode = "vi-VN") => {
+    if (!txt || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      showToast("Trình duyệt không hỗ trợ đọc giọng nói TTS.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(txt);
+    u.lang = langCode;
+    window.speechSynthesis.speak(u);
+  };
+
+  const handleSaveGlossary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gFind.trim()) return;
+    const res = await fetch("/api.php?action=glossary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+      body: JSON.stringify({ op: "add", find: gFind.trim(), replace: gRep.trim() }),
+    });
+    const j = await res.json();
+    if (j.ok) {
+      setGlossaryRules(j.data || []);
+      setGFind("");
+      setGRep("");
+      showToast("Đã thêm thuật ngữ vào Từ điển S2T!");
+    }
+  };
+
+  const handleDeleteGlossary = async (index: number) => {
+    const res = await fetch("/api.php?action=glossary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+      body: JSON.stringify({ op: "delete", index }),
+    });
+    const j = await res.json();
+    if (j.ok) setGlossaryRules(j.data || []);
+  };
+
+  const requestAiAction = (act: { type: 'translate'; target: 'en' | 'vi' } | { type: 'translate_multi'; targets: string[] } | { type: 'summarize' }) => {
     setPendingAiAction(act);
     setAiModalOpen(true);
   };
@@ -346,6 +467,8 @@ export function AudioDetailView() {
     setPendingAiAction(null);
     if (act?.type === "translate") {
       handleTranslate(act.target, next);
+    } else if (act?.type === "translate_multi") {
+      handleTranslateMulti(act.targets, next);
     } else if (act?.type === "summarize") {
       handleAnalyze(next);
     } else {
@@ -629,6 +752,18 @@ export function AudioDetailView() {
             <a href={`/api.php?action=export&id=${rec.id}&format=srt`} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
               <Download className="h-3.5 w-3.5" /> .SRT
             </a>
+            <a href={`/api.php?action=export&id=${rec.id}&format=vtt`} className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold">
+              .VTT
+            </a>
+            <a href={`/api.php?action=export&id=${rec.id}&format=ass`} className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-violet-500/35 hover:bg-accent text-xs font-semibold" title="Xuất phụ đề .ASS chuẩn OBS/VLC/Premiere">
+              .ASS
+            </a>
+            <a href={`/overlay/${rec.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs font-bold">
+              <Radio className="h-3.5 w-3.5" /> OBS Overlay
+            </a>
+            <button type="button" onClick={() => setGlossaryOpen((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-violet-500/40 hover:bg-accent text-xs font-semibold cursor-pointer">
+              <BookOpen className="h-3.5 w-3.5" /> Từ điển ({glossaryRules.length})
+            </button>
           </div>
         </div>
 
@@ -867,6 +1002,51 @@ export function AudioDetailView() {
 
               {tab === "sync" ? (
                 <>
+                  {/* Luna-Simultaneous Multi-Language Bar + TTS + Glossary */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-background/70 border border-border/70">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-muted-foreground mr-1">Dịch đồng thời (tối đa 3):</span>
+                      {(["en", "vi", "ja", "ko", "zh", "fr"] as const).map((lg) => {
+                        const on = multiLangs.includes(lg);
+                        return (
+                          <button key={lg} type="button" onClick={() => { if (on) setMultiLangs(multiLangs.filter((x) => x !== lg)); else if (multiLangs.length < 3) setMultiLangs([...multiLangs, lg]); }} className={`px-2 py-0.5 rounded-md font-mono font-bold uppercase cursor-pointer transition ${on ? "s2t-pill-active" : "s2t-pill opacity-70 hover:opacity-100"}`}>
+                            {lg}
+                          </button>
+                        );
+                      })}
+                      <button type="button" disabled={translating || multiLangs.length === 0} onClick={() => requestAiAction({ type: "translate_multi", targets: multiLangs })} className="s2t-btn-primary px-2.5 py-1 rounded-lg font-bold text-xs cursor-pointer disabled:opacity-50">
+                        Dịch {multiLangs.length} ngôn ngữ
+                      </button>
+                    </div>
+                    <button type="button" onClick={() => handleSpeakText(translatedFull || rec.effective_transcript, transLang === "en" ? "en-US" : "vi-VN")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-cyan-500/35 hover:bg-accent text-xs font-semibold cursor-pointer" title="Đọc to bản dịch / lời chép bằng giọng nói TTS offline">
+                      <Volume2 className="h-3.5 w-3.5" /> Đọc TTS
+                    </button>
+                  </div>
+
+                  {glossaryOpen && (
+                    <div className="p-3 rounded-xl border border-violet-500/35 bg-background/80 space-y-2.5 s2t-animate-in">
+                      <div className="text-xs font-bold flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5"><BookOpen className="h-3.5 w-3.5" /> Từ điển thuật ngữ chuyên ngành (Glossary — tự chuẩn hóa khi dịch)</span>
+                        <span className="text-muted-foreground font-normal">{glossaryRules.length} quy tắc</span>
+                      </div>
+                      <form onSubmit={handleSaveGlossary} className="flex flex-wrap gap-2">
+                        <input value={gFind} onChange={(e) => setGFind(e.target.value)} placeholder="Từ gốc (VD: Katalulia)" className="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-background text-xs" />
+                        <input value={gRep} onChange={(e) => setGRep(e.target.value)} placeholder="Thay bằng (VD: Catalunya)" className="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-background text-xs" />
+                        <button type="submit" className="s2t-btn-primary px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer">Thêm</button>
+                      </form>
+                      {glossaryRules.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {glossaryRules.map((r, i) => (
+                            <span key={i} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-violet-500/15 border border-violet-500/30">
+                              <span className="font-mono">{r.find}</span> → <span className="font-bold text-cyan-300">{r.replace}</span>
+                              <button type="button" onClick={() => handleDeleteGlossary(i)} className="hover:text-rose-400 cursor-pointer"><X className="h-3 w-3" /></button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* In-Transcript Word Search */}
                   <div className="relative">
                     <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -948,6 +1128,12 @@ export function AudioDetailView() {
                               </button>
                             </div>
                           )}
+                          {Object.entries(multiSegs).map(([lg, map]) => map[idx] ? (
+                            <div key={lg} className="mt-1.5 pt-1.5 border-t border-border/50 text-xs text-violet-300 flex items-start gap-2">
+                              <span className="px-1.5 py-0.5 rounded bg-violet-500/20 font-mono font-bold uppercase text-[10px] shrink-0">{lg}</span>
+                              <span>{map[idx]}</span>
+                            </div>
+                          ) : null)}
                           {translatedSegs[idx] && (
                             <p className="mt-2 pt-2 border-t border-border/50 text-xs text-cyan-300/90 italic">
                               🌐 {translatedSegs[idx]}
