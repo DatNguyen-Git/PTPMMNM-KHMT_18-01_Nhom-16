@@ -447,6 +447,44 @@ try {
                 }
                 exit;
             }
+            if ($format === 'vtt') {
+                header('Content-Type: text/vtt; charset=utf-8');
+                header('Content-Disposition: attachment; filename="' . $safeTitle . '.vtt"');
+                echo "WEBVTT\n\n";
+                $segs = $rec['segments'] ?: [['start' => 0, 'end' => max(2, $rec['duration_sec']), 'text' => $rec['effective_transcript'], 'speaker' => 'Người nói 1']];
+                foreach ($segs as $s) {
+                    $st = str_replace(',', '.', formatSrtTime((float)($s['start'] ?? 0)));
+                    $en = str_replace(',', '.', formatSrtTime((float)($s['end'] ?? 2)));
+                    $spk = trim((string)($s['speaker'] ?? ''));
+                    $line = ($spk !== '' ? "<v {$spk}>" : '') . trim((string)($s['text'] ?? ''));
+                    echo "{$st} --> {$en}\n{$line}\n\n";
+                }
+                exit;
+            }
+            if ($format === 'ass') {
+                header('Content-Type: text/plain; charset=utf-8');
+                header('Content-Disposition: attachment; filename="' . $safeTitle . '.ass"');
+                echo "[Script Info]\nTitle: {$safeTitle}\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n";
+                echo "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n";
+                echo "Style: S2T,Inter,46,&H00FFFFFF,&H00170F0B,&H80000000,1,1,2,1,2,40,40,48,1\n\n";
+                echo "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+                $segs = $rec['segments'] ?: [['start' => 0, 'end' => max(2, $rec['duration_sec']), 'text' => $rec['effective_transcript'], 'speaker' => 'Người nói 1']];
+                $fmtAss = static function (float $sec): string {
+                    $h = (int)floor($sec / 3600);
+                    $m = (int)floor(fmod($sec, 3600) / 60);
+                    $s = (int)floor(fmod($sec, 60));
+                    $cs = (int)round(($sec - floor($sec)) * 100);
+                    return sprintf('%d:%02d:%02d.%02d', $h, $m, $s, min(99, $cs));
+                };
+                foreach ($segs as $s) {
+                    $st = $fmtAss((float)($s['start'] ?? 0));
+                    $en = $fmtAss((float)($s['end'] ?? 2));
+                    $spk = trim((string)($s['speaker'] ?? ''));
+                    $txt = str_replace(["\r", "\n"], ' ', trim((string)($s['text'] ?? '')));
+                    echo "Dialogue: 0,{$st},{$en},S2T,{$spk},0,0,0,,{$txt}\n";
+                }
+                exit;
+            }
             header('Content-Type: text/plain; charset=utf-8');
             header('Content-Disposition: attachment; filename="' . $safeTitle . '.txt"');
             echo $rec['effective_transcript'];
@@ -574,6 +612,52 @@ try {
                 jsonOut(['ok' => false, 'error' => 'Trợ lý tìm kiếm S2T tạm thời không phản hồi.'], 502);
             }
             jsonOut(['ok' => true, 'data' => $chat['data']]);
+
+        case 'glossary':
+            $gPath = Config::repoRoot() . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'glossary.json';
+            $rules = is_file($gPath) ? (json_decode((string)file_get_contents($gPath), true) ?: []) : [];
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                requireWriteRole();
+                $in = getInputData();
+                $op = (string)($in['op'] ?? 'add');
+                if ($op === 'delete') {
+                    $idx = (int)($in['index'] ?? -1);
+                    if ($idx >= 0 && $idx < count($rules)) {
+                        array_splice($rules, $idx, 1);
+                    }
+                } else {
+                    $find = trim((string)($in['find'] ?? ''));
+                    $rep = trim((string)($in['replace'] ?? ''));
+                    if ($find === '') {
+                        jsonOut(['ok' => false, 'error' => 'Từ cần thay thế không được trống.'], 422);
+                    }
+                    $rules[] = ['find' => $find, 'replace' => $rep];
+                }
+                if (!is_dir(dirname($gPath))) {
+                    mkdir(dirname($gPath), 0775, true);
+                }
+                file_put_contents($gPath, json_encode(array_values($rules), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            }
+            jsonOut(['ok' => true, 'data' => array_values($rules)]);
+
+        case 'translate_multi':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            $id = (int)($_GET['id'] ?? 0);
+            $rec = RecordingRepository::find($id);
+            if (!$rec) {
+                jsonOut(['ok' => false, 'error' => 'Không tìm thấy bản ghi #' . $id], 404);
+            }
+            $in = getInputData();
+            $langs = is_array($in['target_langs'] ?? null) ? $in['target_langs'] : ['en', 'ja'];
+            $gPath = Config::repoRoot() . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'glossary.json';
+            $glossary = is_file($gPath) ? (json_decode((string)file_get_contents($gPath), true) ?: []) : [];
+            $tr = AsrClient::translateMulti((string)$rec['effective_transcript'], (array)$rec['segments'], $langs, $glossary, extractAiConfig($in));
+            if (!$tr['ok']) {
+                jsonOut(['ok' => false, 'error' => 'Dịch đa ngôn ngữ tạm thời không phản hồi.'], 502);
+            }
+            jsonOut(['ok' => true, 'data' => $tr['data']]);
 
         default:
             jsonOut(['ok' => false, 'error' => 'Action không được hỗ trợ: ' . $action], 400);
