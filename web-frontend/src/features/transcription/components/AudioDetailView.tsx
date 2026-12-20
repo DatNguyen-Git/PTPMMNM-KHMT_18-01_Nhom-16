@@ -28,6 +28,7 @@ import {
 import { Header } from "@/components/Header";
 import { FloatingTranscriptPiP } from "@/components/FloatingTranscriptPiP";
 import { S2TMemoryChatbot } from "@/components/S2TMemoryChatbot";
+import { S2TSelect } from "@/components/S2TSelect";
 
 interface Segment {
   start: number;
@@ -603,7 +604,7 @@ export function AudioDetailView() {
       const savedPos = audioRef.current?.currentTime || 0;
       setHasEnhanced(true);
       setUseEnhanced(true);
-      showToast("✨ Đã lọc tiếng ồn gió/quạt xong! Đang phát bản giọng nói rõ nét (Enhanced).");
+      showToast("Đã lọc tiếng ồn gió/quạt xong! Đang phát bản giọng nói rõ nét (Enhanced).");
       window.setTimeout(() => {
         if (audioRef.current) {
           audioRef.current.currentTime = savedPos;
@@ -649,7 +650,7 @@ export function AudioDetailView() {
       }),
     });
     if (res.ok) {
-      showToast(`📝 Đã thêm đoạn bôi đen vào Ghi chú (mốc ${fmtTime(selMenu.time)})!`);
+      showToast(`Đã thêm đoạn bôi đen vào Ghi chú (mốc ${fmtTime(selMenu.time)})!`);
       setSelMenu(null);
       window.getSelection()?.removeAllRanges();
       loadAll();
@@ -882,19 +883,7 @@ export function AudioDetailView() {
               >
                 −
               </button>
-              <select
-                value={speed}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setSpeed(v);
-                  if (audioRef.current) audioRef.current.playbackRate = v;
-                  sendYtCmd("setPlaybackRate", [v]);
-                }}
-                aria-label="Tốc độ phát"
-                className="px-1.5 py-1.5 bg-transparent font-mono text-xs font-bold focus:outline-none"
-              >
-                {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((v) => <option key={v} value={v}>{v}x</option>)}
-              </select>
+              <S2TSelect compact value={String(speed)} onChange={(val) => { const v = Number(val); setSpeed(v); if (audioRef.current) audioRef.current.playbackRate = v; sendYtCmd("setPlaybackRate", [v]); }} ariaLabel="Tốc độ phát" className="w-[78px] font-mono font-bold" options={[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((v) => ({ value: String(v), label: String(v) + "x" }))} />
               <button
                 type="button"
                 onClick={() => {
@@ -980,7 +969,7 @@ export function AudioDetailView() {
                   onClick={() => setUseEnhanced(true)}
                   className={`px-2.5 py-1 cursor-pointer ${useEnhanced ? "s2t-pill-active" : "bg-background"}`}
                 >
-                  ✨ Đã lọc ồn
+                  Đã lọc ồn
                 </button>
               </div>
             )}
@@ -1015,7 +1004,7 @@ export function AudioDetailView() {
                     onClick={() => setTab("sync")}
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${tab === "sync" ? "s2t-pill-active" : "s2t-pill"}`}
                   >
-                    💬 Lời chép đồng bộ (Nhảy theo âm thanh)
+                    Lời chép đồng bộ (Nhảy theo âm thanh)
                   </button>
                   <button
                     type="button"
@@ -1291,7 +1280,7 @@ export function AudioDetailView() {
                     <div key={n.id} className="p-2.5 rounded-xl bg-background/70 border border-border/70 text-xs space-y-1">
                       <div className="flex items-center justify-between">
                         <button type="button" onClick={() => seekTo(n.start_time, true)} className="font-mono font-bold text-cyan-400 hover:underline cursor-pointer">
-                          ⏱ {fmtTime(n.start_time)}
+                          {fmtTime(n.start_time)}
                         </button>
                         <button type="button" onClick={() => handleDeleteNote(n.id)} className="p-1 hover:text-red-400 cursor-pointer">
                           <Trash2 className="h-3 w-3" />
@@ -1318,9 +1307,9 @@ export function AudioDetailView() {
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {[
-                { id: "gemini", label: "✨ Google Gemini Free API" },
-                { id: "groq", label: "⚡ Groq Free (Llama 3.3 70B)" },
-                { id: "ollama", label: "💻 Ollama Local (Qwen2.5 / Gemma3)" },
+                { id: "gemini", label: "Google Gemini Free API" },
+                { id: "groq", label: "Groq Free (Llama 3.3 70B)" },
+                { id: "ollama", label: "Ollama Local (Qwen2.5 / Gemma3)" },
               ].map((opt) => (
                 <button
                   key={opt.id}
@@ -1364,23 +1353,14 @@ export function AudioDetailView() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-muted-foreground mb-1">Model nhẹ khuyên dùng (hỗ trợ Tiếng Việt &amp; máy yếu/mobile)</label>
-                  <select
-                    value={aiCfg.ollama_model}
-                    onChange={(e) => setAiCfg({ ...aiCfg, ollama_model: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
-                  >
-                    <option value="qwen2.5:1.5b">Qwen2.5-1.5B (~1.1GB — Tiếng Việt tốt nhất &lt;2B)</option>
-                    <option value="gemma3:1b">Gemma-3-1B (~700MB — Siêu nhẹ, tóm tắt nhanh)</option>
-                    <option value="qwen2.5:0.5b">Qwen2.5-0.5B (~400MB — Chạy mượt trên điện thoại)</option>
-                    <option value="smollm2:1.7b">SmolLM2-1.7B (~1.1GB — Tối ưu thiết bị biên)</option>
-                  </select>
+                  <S2TSelect value={aiCfg.ollama_model} onChange={(v) => setAiCfg({ ...aiCfg, ollama_model: v })} ariaLabel="" className="w-full" options={[{ value: "qwen2.5:1.5b", label: "Qwen2.5-1.5B (~1.1GB — Tiếng Việt tốt nhất &lt;2B)" }, { value: "gemma3:1b", label: "Gemma-3-1B (~700MB — Siêu nhẹ, tóm tắt nhanh)" }, { value: "qwen2.5:0.5b", label: "Qwen2.5-0.5B (~400MB — Chạy mượt trên điện thoại)" }, { value: "smollm2:1.7b", label: "SmolLM2-1.7B (~1.1GB — Tối ưu thiết bị biên)" }]} />
                 </div>
               </div>
             )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setAiModalOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-border cursor-pointer">Đóng</button>
-              <button type="button" onClick={() => saveAiCfg(aiCfg)} className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">{pendingAiAction ? "✨ Xác nhận & Chạy ngay" : "Lưu cấu hình AI"}</button>
+              <button type="button" onClick={() => saveAiCfg(aiCfg)} className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">{pendingAiAction ? "Xác nhận & Chạy ngay" : "Lưu cấu hình AI"}</button>
             </div>
           </div>
         </div>

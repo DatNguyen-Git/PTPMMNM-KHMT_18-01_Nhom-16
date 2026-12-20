@@ -25,6 +25,7 @@ import {
 import { Header } from "@/components/Header";
 import { FloatingTranscriptPiP } from "@/components/FloatingTranscriptPiP";
 import { S2TMemoryChatbot } from "@/components/S2TMemoryChatbot";
+import { S2TSelect } from "@/components/S2TSelect";
 
 interface TopicItem {
   id: number;
@@ -145,7 +146,7 @@ export function Dashboard() {
       if (!res.ok || !json.ok) throw new Error(json.error || "Phân loại AI thất bại");
       if (Array.isArray(json.topics)) setTopics(json.topics);
       if (Array.isArray(json.data)) setRecordings(json.data);
-      showToast(`✨ AI đã tự động phân loại & sắp xếp ${json.updated ?? 0} bản ghi vào các chủ đề thông minh!`);
+      showToast(`AI đã tự động phân loại & sắp xếp ${json.updated ?? 0} bản ghi vào các chủ đề thông minh!`);
     } catch (e: any) {
       showToast(e?.message || "Lỗi phân loại bằng AI", true);
     } finally {
@@ -512,38 +513,9 @@ export function Dashboard() {
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={searchMode}
-                onChange={(e) => setSearchMode(e.target.value as "hybrid" | "keyword")}
-                aria-label="Chế độ tìm kiếm"
-                className="px-3 py-2.5 rounded-xl border border-cyan-500/30 bg-background text-sm font-medium"
-              >
-                <option value="hybrid">✨ AI Hybrid (Từ khóa + Ngữ nghĩa)</option>
-                <option value="keyword">🔍 Từ khóa chính xác</option>
-              </select>
-              <select
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
-                aria-label="Lọc trạng thái"
-                className="px-3 py-2.5 rounded-xl border border-cyan-500/30 bg-background text-sm"
-              >
-                <option value="">Mọi trạng thái</option>
-                <option value="done">Hoàn thành</option>
-                <option value="processing">Đang xử lý</option>
-                <option value="error">Lỗi</option>
-              </select>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                aria-label="Sắp xếp"
-                className="px-3 py-2.5 rounded-xl border border-cyan-500/30 bg-background text-sm"
-              >
-                <option value="newest">Sắp xếp: Mới nhất</option>
-                <option value="oldest">Cũ nhất</option>
-                <option value="duration_desc">Thời lượng giảm dần</option>
-                <option value="duration_asc">Thời lượng tăng dần</option>
-                <option value="title_asc">Tên A → Z</option>
-              </select>
+              <S2TSelect value={searchMode} onChange={(v) => setSearchMode(v as "hybrid" | "keyword")} ariaLabel="Chế độ tìm kiếm" className="min-w-[230px]" options={[{ value: "hybrid", label: "AI Hybrid (Từ khóa + Ngữ nghĩa)", icon: <Sparkles className="h-3.5 w-3.5 text-cyan-400" /> }, { value: "keyword", label: "Từ khóa chính xác", icon: <Search className="h-3.5 w-3.5 text-slate-400" /> }]} />
+              <S2TSelect value={selectedStatus} onChange={(v) => setSelectedStatus(v)} ariaLabel="Lọc trạng thái" className="min-w-[150px]" options={[{ value: "", label: "Mọi trạng thái" }, { value: "done", label: "Hoàn thành" }, { value: "processing", label: "Đang xử lý" }, { value: "error", label: "Lỗi" }]} />
+              <S2TSelect value={sortBy} onChange={(v) => setSortBy(v)} ariaLabel="Sắp xếp" className="min-w-[170px]" options={[{ value: "newest", label: "Sắp xếp: Mới nhất" }, { value: "oldest", label: "Cũ nhất" }, { value: "duration_desc", label: "Thời lượng giảm dần" }, { value: "duration_asc", label: "Thời lượng tăng dần" }, { value: "title_asc", label: "Tên A → Z" }]} />
               <div className="inline-flex rounded-xl border border-cyan-500/30 overflow-hidden">
                 <button
                   type="button"
@@ -870,13 +842,7 @@ export function Dashboard() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-muted-foreground mb-1">Chủ đề</label>
-                  <select
-                    value={upTopic}
-                    onChange={(e) => setUpTopic(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
-                  >
-                    {topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                  </select>
+                  <S2TSelect value={upTopic} onChange={(v) => setUpTopic(v)} ariaLabel="" className="w-full" options={topics.map((t) => ({ value: String(t.id), label: t.name }))} />
                 </div>
                 <div className="flex justify-end gap-2 pt-2">
                   <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 rounded-xl text-sm border border-border hover:bg-accent cursor-pointer">Hủy</button>
@@ -902,17 +868,7 @@ export function Dashboard() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-muted-foreground mb-1">Chủ đề *</label>
-                  <select
-                    value={upTopic}
-                    onChange={(e) => setUpTopic(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
-                  >
-                    {topics.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
+                  <S2TSelect value={upTopic} onChange={(v) => setUpTopic(v)} ariaLabel="" className="w-full" options={topics.map((t) => ({ value: String(t.id), label: t.name }))} />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-muted-foreground mb-1">Ngày thu *</label>
