@@ -28,6 +28,7 @@
 
   // Direct Tab + Optional Dual-Stream Mic (Hyprnote / Meetily architecture)
   let directCtx = null;
+  let micCtx = null;
   let tabProc = null;
   let micProc = null;
   let directStream = null;
@@ -41,6 +42,7 @@
   function makeChannelState(speakerKind) {
     return {
       kind: speakerKind, // "tab" | "mic"
+      active: false,
       bufs: [],
       samples: 0,
       newSamplesSinceFlush: 0,
@@ -248,8 +250,8 @@
     "div",
     "padding:8px 14px;background:#050914;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;font-size:11px;"
   );
-  const footerLeft = el("span", "color:#94a3b8;", "Zipformer-VI ~150ms · In từng chữ · Tự ghép câu");
-  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.2");
+  const footerLeft = el("span", "color:#94a3b8;", "Zipformer-VI ~120ms · Dual-Stream Mic + Tab");
+  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.3");
   footer.append(footerLeft, footerRight);
 
   panel.append(hdr, bar, statusStrip, streamsWrap, liveBox, footer);
@@ -561,8 +563,8 @@
   }
 
   function flushChannel(ch, forceCommit = false) {
-    if (ch.inFlight || !directMode) return;
-    if (ch.samples < D_SR * 0.6 || ch.speechSamples < D_SR * 0.16) {
+    if (ch.inFlight || !ch.active) return;
+    if (ch.samples < D_SR * 0.6 || ch.speechSamples < D_SR * 0.14) {
       if (forceCommit && ch.draftText) {
         const nowSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         commitDraftAsSentence(ch, ch.draftText, ch.draftStart, nowSec, ch.draftSpeaker, detectedLang, 0);
@@ -579,7 +581,6 @@
     ch.draftSpeaker = spkName;
     if (!ch.draftText) ch.draftStart = capStart;
 
-    // Build rolling utterance window (keeps growing until sentence commits so Whisper has full context!)
     const fresh = new Float32Array(ch.samples);
     let p = 0;
     for (const a of ch.bufs) { fresh.set(a, p); p += a.length; }
@@ -589,7 +590,7 @@
 
     const durSec = ch.samples / D_SR;
     const isPause = ch.silenceBlocks >= 6;
-    const shouldCommitWindow = forceCommit || isPause || durSec >= 5.5;
+    const shouldCommitWindow = forceCommit || isPause || durSec >= 5.0;
     ch.newSamplesSinceFlush = 0;
 
     if (shouldCommitWindow) {
@@ -613,19 +614,17 @@
           const wordCount = txt.split(/\s+/).length;
           const endsSentence = /[.?!…]$/.test(txt);
           if (shouldCommitWindow || (endsSentence && wordCount >= 5) || wordCount >= 18) {
-            // Commit complete sentence to permanent feed & DB list!
             if (!shouldCommitWindow) {
               ch.overlap = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
               ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
             }
             commitDraftAsSentence(ch, txt, ch.draftStart || capStart, capEnd, spkName, json.detected_language, json.latency_ms);
           } else {
-            // Live word-by-word YouTube-style draft update!
             statusLbl.textContent = `${json.latency_ms ? json.latency_ms + "ms · " : ""}Đang in từng chữ (${spkName})...`;
             kickWordAnimation(ch, txt);
           }
         }
-        if (directMode && ch.newSamplesSinceFlush >= D_SR * 1.1 && ch.speechSamples >= D_SR * 0.16) {
+        if (ch.active && ch.newSamplesSinceFlush >= D_SR * 0.9 && ch.speechSamples >= D_SR * 0.14) {
           flushChannel(ch, false);
         }
       }
@@ -641,8 +640,9 @@
     proc.connect(silent);
     silent.connect(ctx.destination);
     const inRate = ctx.sampleRate || 48000;
+    const vadThresh = ch.kind === "mic" ? 0.003 : 0.0055;
     proc.onaudioprocess = (ev) => {
-      if (!directMode) return;
+      if (!ch.active) return;
       const inp = ev.inputBuffer.getChannelData(0);
       let sq = 0;
       for (let i = 0; i < inp.length; i++) sq += inp[i] * inp[i];
@@ -652,14 +652,13 @@
       ch.bufs.push(ds);
       ch.samples += ds.length;
       ch.newSamplesSinceFlush += ds.length;
-      if (rms >= 0.006) { ch.speechSamples += ds.length; ch.silenceBlocks = 0; }
+      if (rms >= vadThresh) { ch.speechSamples += ds.length; ch.silenceBlocks = 0; }
       else { ch.silenceBlocks++; }
       if (ch.samples > D_SR * 7.0 && ch.bufs.length > 4) {
         const drop = ch.bufs.shift();
         ch.samples -= drop.length;
       }
       const dur = ch.samples / D_SR;
-      // Trigger ultra-fast word-by-word interim update every ~0.9s of new speech, or commit on pause (>=0.5s) / 5.0s
       const shouldUpdate = ch.newSamplesSinceFlush >= D_SR * 0.9 && ch.speechSamples >= D_SR * 0.14;
       const shouldCommit = (dur >= 1.4 && ch.silenceBlocks >= 6 && ch.speechSamples > 0) || dur >= 5.0;
       if (!ch.inFlight && (shouldCommit || shouldUpdate)) {
@@ -667,6 +666,56 @@
       }
     };
     return { src, proc };
+  }
+
+  async function startMicChannel() {
+    if (micCh.active && micStream) return true;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      statusLbl.textContent = "Trình duyệt không hỗ trợ thu Micro trên trang này.";
+      return false;
+    }
+    try {
+      const mStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      });
+      micStream = mStream;
+      micCh = makeChannelState("mic");
+      micCh.active = true;
+      if (!isTabRecording) startedAt = Date.now();
+      micCh.chunkStartAt = Date.now();
+      micCtx = new AudioContext();
+      if (micCtx.state === "suspended") {
+        try { await micCtx.resume(); } catch {}
+      }
+      const attached = attachProcessorToStream(micCtx, mStream, micCh);
+      micProc = attached.proc;
+      dualMicEnabled = true;
+      updateMicPill();
+      statusLbl.textContent = isTabRecording
+        ? `Dual-Stream đang bật: ${detectActiveSpeakerName()} + Bạn (Mic)`
+        : "Đang nghe trực tiếp Mic (Bạn) · 16kHz...";
+      renderLiveLines();
+      return true;
+    } catch (err) {
+      dualMicEnabled = false;
+      updateMicPill();
+      statusLbl.textContent = `Không bật được Mic: ${err?.name === "NotAllowedError" ? "Bạn chưa cấp quyền Micro" : (err?.message || "Lỗi thiết bị")}`;
+      return false;
+    }
+  }
+
+  async function stopMicChannel() {
+    const endNow = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    if ((micCh.draftText || "").trim()) {
+      commitDraftAsSentence(micCh, micCh.draftText, micCh.draftStart || Math.max(0, endNow - 2), endNow, "Bạn (Mic)", detectedLang, 0);
+    }
+    micCh.active = false;
+    if (micProc) { try { micProc.disconnect(); } catch {} micProc = null; }
+    if (micCtx) { try { await micCtx.close(); } catch {} micCtx = null; }
+    if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+    dualMicEnabled = false;
+    updateMicPill();
   }
 
   async function startDirectMediaCapture() {
@@ -698,10 +747,9 @@
     directMode = true;
     directChunks = [];
     tabCh = makeChannelState("tab");
-    micCh = makeChannelState("mic");
+    tabCh.active = true;
     startedAt = Date.now();
     tabCh.chunkStartAt = startedAt;
-    micCh.chunkStartAt = startedAt;
 
     directCtx = new AudioContext();
     if (directCtx.state === "suspended") {
@@ -712,17 +760,9 @@
     tabProc = tabAttached.proc;
     tabAttached.src.connect(mixDest);
 
-    // Hyprnote / Meetily Dual-Stream: optional user Microphone on separate channel ("Bạn (Mic)")
-    if (dualMicEnabled && navigator.mediaDevices?.getUserMedia) {
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        const micAttached = attachProcessorToStream(directCtx, micStream, micCh);
-        micProc = micAttached.proc;
-        micAttached.src.connect(mixDest);
-      } catch {
-        dualMicEnabled = false;
-        updateMicPill();
-      }
+    // If user enabled + Mic (Bạn), ensure live mic channel is running too!
+    if (dualMicEnabled && !micCh.active) {
+      await startMicChannel();
     }
 
     try {
@@ -741,15 +781,16 @@
 
   async function stopDirectMediaCapture(saveToDb) {
     directMode = false;
+    tabCh.active = false;
     if (draftAnimTimer) { clearInterval(draftAnimTimer); draftAnimTimer = null; }
     const endNow = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-    for (const ch of [tabCh, micCh]) {
-      if ((ch.draftText || "").trim()) {
-        commitDraftAsSentence(ch, ch.draftText, ch.draftStart || Math.max(0, endNow - 3), endNow, ch.draftSpeaker, detectedLang, 0);
-      }
+    if ((tabCh.draftText || "").trim()) {
+      commitDraftAsSentence(tabCh, tabCh.draftText, tabCh.draftStart || Math.max(0, endNow - 3), endNow, tabCh.draftSpeaker, detectedLang, 0);
+    }
+    if (micCh.active) {
+      await stopMicChannel();
     }
     if (tabProc) { try { tabProc.disconnect(); } catch {} tabProc = null; }
-    if (micProc) { try { micProc.disconnect(); } catch {} micProc = null; }
     if (directCtx) { try { await directCtx.close(); } catch {} directCtx = null; }
     let fullBlob = null;
     if (directRec && directRec.state !== "inactive") {
@@ -760,7 +801,6 @@
     }
     directRec = null;
     if (directStream) { directStream.getTracks().forEach((t) => t.stop()); directStream = null; }
-    if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
     setRecButtonState(false);
 
     if (!saveToDb) return null;
@@ -812,10 +852,14 @@
     chrome.runtime.sendMessage({ type: "S2T_SET_LIVE_LANG", lang: activeLang }, () => {});
   });
 
-  micToggle.addEventListener("click", () => {
-    dualMicEnabled = !dualMicEnabled;
-    updateMicPill();
-    statusLbl.textContent = dualMicEnabled ? "Đã bật Dual-Stream (+ Mic Bạn) cho lần thu tới" : "Chỉ thu âm thanh Tab (không dùng Mic)";
+  micToggle.addEventListener("click", async () => {
+    if (micCh.active) {
+      await stopMicChannel();
+      statusLbl.textContent = isTabRecording ? `Đã tắt Mic · Tiếp tục thu Tab` : "Đã tắt Mic (Bạn)";
+    } else {
+      statusLbl.textContent = "Đang xin quyền & bật Mic (Bạn)...";
+      await startMicChannel();
+    }
   });
 
   transToggle.addEventListener("click", () => {
@@ -868,18 +912,35 @@
   });
 
   closeBtn.addEventListener("click", async () => {
-    if (isTabRecording) {
+    if (isTabRecording || micCh.active) {
       statusLbl.textContent = "Đang lưu vào DB S2T...";
       if (directMode) {
         const savedId = await stopDirectMediaCapture(true);
         panel.style.display = "none";
         if (savedId) window.open(`${s2tServer}/audio/${savedId}`, "_blank");
       } else {
-        chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
-          setRecButtonState(false);
+        if (micCh.active) await stopMicChannel();
+        if (isTabRecording) {
+          chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
+            setRecButtonState(false);
+            panel.style.display = "none";
+            if (res?.savedId) window.open(`${s2tServer}/audio/${res.savedId}`, "_blank");
+          });
+        } else if (liveLines.length > 0) {
+          chrome.runtime.sendMessage(
+            {
+              type: "S2T_SAVE_TRANSCRIPT",
+              server: s2tServer,
+              payload: { title: `Mic Live — ${document.title.slice(0, 55)}`, transcript: liveLines.map((l) => l.text).join(" "), segments: liveLines, source_info: `Extension Mic v7.3 (${location.hostname})` },
+            },
+            (res) => {
+              panel.style.display = "none";
+              if (res?.data?.data?.id) window.open(`${s2tServer}/audio/${res.data.data.id}`, "_blank");
+            }
+          );
+        } else {
           panel.style.display = "none";
-          if (res?.savedId) window.open(`${s2tServer}/audio/${res.savedId}`, "_blank");
-        });
+        }
       }
     } else {
       panel.style.display = "none";
