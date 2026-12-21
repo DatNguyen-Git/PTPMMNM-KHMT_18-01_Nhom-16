@@ -417,22 +417,6 @@ export function Dashboard() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate("/schedules")}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium border border-cyan-500/30 bg-background/60 hover:bg-accent cursor-pointer"
-              >
-                <Clock className="h-4 w-4" />
-                Lịch hẹn &amp; Meet/Discord
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate("/settings")}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium border border-cyan-500/30 bg-background/60 hover:bg-accent cursor-pointer"
-              >
-                <Settings className="h-4 w-4" />
-                Cài đặt
-              </button>
-              <button
-                type="button"
                 disabled={organizing}
                 onClick={handleAiOrganize}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-sm font-bold border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 cursor-pointer"
@@ -442,16 +426,6 @@ export function Dashboard() {
                 {organizing ? "Đang phân loại AI..." : "Phân loại & Sắp xếp AI"}
               </button>
               <FloatingTranscriptPiP mode="live" onSaved={loadRecordings} />
-              <button type="button" onClick={() => navigate("/overlay")} className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold border border-cyan-500/35 bg-background/60 hover:bg-accent cursor-pointer" title="Mở OBS Browser-Source Overlay (Livestream / Họp / Lớp học)">OBS Overlay</button>
-              <a
-                href="http://127.0.0.1:8002"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium border border-violet-500/30 bg-background/60 hover:bg-accent"
-              >
-                <ExternalLink className="h-4 w-4" />
-                Embed Demo
-              </a>
             </div>
           </div>
         </section>
