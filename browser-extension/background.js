@@ -203,6 +203,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     return true;
   }
+  if (msg?.type === "S2T_LIVE_TRANSLATE") {
+    const server = String(msg.server || "http://127.0.0.1:8000").replace(/\/$/, "");
+    fetch(`${server}/api.php?action=live_translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: msg.text || "", target_lang: msg.target_lang || "vi" }),
+    })
+      .then((r) => r.json())
+      .then((data) => sendResponse(data))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
   if (msg?.type === "S2T_SAVE_TRANSCRIPT") {
     const server = (msg.server || "http://127.0.0.1:8000").replace(/\/$/, "");
     fetch(`${server}/api.php?action=save_live_transcript`, {

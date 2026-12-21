@@ -137,6 +137,12 @@ final class AsrClient
         ];
     }
 
+    public static function liveTranslate(string $text, string $targetLang = 'vi'): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/live-translate';
+        return self::postJson($url, ['text' => $text, 'target_lang' => $targetLang], 20);
+    }
+
     public static function translate(string $text, array $segments, string $targetLang = 'en', array $aiCfg = []): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/translate';

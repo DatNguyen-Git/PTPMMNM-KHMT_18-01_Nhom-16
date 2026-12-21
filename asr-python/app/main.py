@@ -349,6 +349,26 @@ class TranslateRequest(BaseModel):
     ollama_model: str = "qwen2.5:1.5b"
 
 
+class LiveTranslateRequest(BaseModel):
+    text: str
+    target_lang: str = "vi"
+
+
+@app.post("/live-translate")
+def live_translate(req: LiveTranslateRequest) -> dict:
+    """Fast single-line realtime translation for S2T Extension floating window (9Router j -> MyMemory fallback)."""
+    clean = (req.text or "").strip()
+    if not clean:
+        return {"ok": True, "translated_text": "", "provider": "none"}
+    res = translate_with_config(clean, [], req.target_lang, "auto", "9router")
+    return {
+        "ok": True,
+        "translated_text": str(res.get("translated_text") or "").strip(),
+        "target_lang": req.target_lang,
+        "provider": str(res.get("provider") or "9router/j"),
+    }
+
+
 @app.post("/translate")
 def translate(req: TranslateRequest) -> dict:
     return translate_with_config(req.text, req.segments, req.target_lang, req.source_lang, req.provider, req.api_key, req.ollama_url, req.ollama_model)
@@ -485,6 +505,26 @@ class TranslateRequest(BaseModel):
     api_key: str = ""
     ollama_url: str = ""
     ollama_model: str = "qwen2.5:1.5b"
+
+
+class LiveTranslateRequest(BaseModel):
+    text: str
+    target_lang: str = "vi"
+
+
+@app.post("/live-translate")
+def live_translate(req: LiveTranslateRequest) -> dict:
+    """Fast single-line realtime translation for S2T Extension floating window (9Router j -> MyMemory fallback)."""
+    clean = (req.text or "").strip()
+    if not clean:
+        return {"ok": True, "translated_text": "", "provider": "none"}
+    res = translate_with_config(clean, [], req.target_lang, "auto", "9router")
+    return {
+        "ok": True,
+        "translated_text": str(res.get("translated_text") or "").strip(),
+        "target_lang": req.target_lang,
+        "provider": str(res.get("provider") or "9router/j"),
+    }
 
 
 @app.post("/translate")
