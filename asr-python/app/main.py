@@ -21,6 +21,8 @@ from app.ai_providers import (
     analyze_transcript,
     analyze_with_config,
     assign_offline_speakers,
+    chat_with_ninerouter,
+    classify_batch_with_ninerouter,
     mvsep_denoise_if_configured,
     semantic_rank,
     translate_text,
@@ -124,6 +126,8 @@ def health() -> dict:
         "model": os.environ.get("ASR_MODEL", "small"),
         "device": "cpu",
         "free_apis": {
+            "ninerouter": bool(os.environ.get("NINEROUTER_API_KEY", "").strip()),
+            "ninerouter_model": os.environ.get("NINEROUTER_MODEL", "j"),
             "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
             "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
             "mvsep": bool(os.environ.get("MVSEP_API_KEY", "").strip()),
@@ -735,18 +739,26 @@ def chat_search(req: ChatSearchRequest) -> dict:
         }
 
     if top_matches:
+        llm_ans, llm_prov = chat_with_ninerouter(q, top_matches, req.api_key)
+        if llm_ans:
+            return {"in_scope": True, "answer": llm_ans, "matches": top_matches, "provider": llm_prov}
         lines = [f"🔍 Tôi tìm thấy **{len(top_matches)} bản ghi** khớp với nội dung thoại bạn nhớ:"]
         for idx, m in enumerate(top_matches, 1):
             ts = f"{int(m['start'] // 60):02d}:{int(m['start'] % 60):02d}"
             spk = f" ({m['speaker']})" if m["speaker"] else ""
             lines.append(f"{idx}. **{m['title']}** — mốc `{ts}`{spk}: “{m['snippet']}”")
         lines.append("\n👉 Bấm trực tiếp vào thẻ kết quả bên dưới để mở và nhảy ngay tới đoạn thoại đó!")
-        return {"in_scope": True, "answer": "\n".join(lines), "matches": top_matches}
+        return {"in_scope": True, "answer": "\n".join(lines), "matches": top_matches, "provider": "offline-vi"}
+
+    llm_ans, llm_prov = chat_with_ninerouter(q, [], req.api_key)
+    if llm_ans:
+        return {"in_scope": True, "answer": llm_ans, "matches": [], "provider": llm_prov}
 
     return {
         "in_scope": True,
         "answer": "💡 Trong **S2T**, bạn có thể tải file audio/video hoặc dán link YouTube, bấm **Làm rõ giọng (DeepFilterNet3)**, mở **Cửa sổ nổi PiP** khi họp/xem phim, dùng **Extension** để tự nhận nguồn `m3u8`/audio, hoặc nhập 2–3 từ bạn nhớ trong đoạn thoại để tôi tìm giúp bản ghi tương ứng!",
         "matches": [],
+        "provider": "offline-vi",
     }
 
 
@@ -772,7 +784,10 @@ TOPIC_RULES = [
 
 @app.post("/classify-batch")
 def classify_batch(req: ClassifyBatchRequest) -> dict:
-    """AI Auto-Classifier & Organizer: assigns consistent Vietnamese topic, smart tags, and priority sort score."""
+    """AI Auto-Classifier & Organizer: uses 9Router model 'j' first, with offline rule fallback."""
+    nr_res = classify_batch_with_ninerouter([it.model_dump() for it in req.items])
+    if nr_res:
+        return {"ok": True, "engine": f"9router/{os.environ.get('NINEROUTER_MODEL', 'j')}", "classified": nr_res}
     results = []
     for item in req.items:
         norm = _strip_accents(f"{item.title} {item.transcript} {item.summary}")
@@ -838,7 +853,7 @@ def translate_multi(req: TranslateMultiRequest) -> dict:
     results = {}
     for lang in langs:
         res = translate_with_config(
-            clean_text, clean_segs, lang,
+            clean_text, clean_segs, lang, "auto",
             req.provider, req.api_key, req.ollama_url, req.ollama_model
         )
         res["translated_text"] = _apply_glossary(str(res.get("translated_text", "")), req.glossary)

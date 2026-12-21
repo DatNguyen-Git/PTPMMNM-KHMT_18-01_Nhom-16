@@ -271,6 +271,21 @@ def analyze_transcript(text: str, topics: list[str]) -> dict:
     if not clean:
         return _offline_analyze_vietnamese("", topics)
 
+    # 0) 9Router combo 'j' (primary fast AI router when configured)
+    nr_prompt = (
+        'Phân tích đoạn lời chép sau và trả về DUY NHẤT JSON hợp lệ gồm đúng 3 khóa: '
+        '{"summary": "tóm tắt súc tích 2-3 câu bằng tiếng Việt tự nhiên", "tags": ["3 đến 5 từ khóa ngắn"], '
+        '"suggested_topic": "chọn 1 chủ đề phù hợp nhất từ danh sách ' + str(topics) + '"}.\n\nLời chép:\n' + clean[:6000]
+    )
+    nr_parsed = _ninerouter_json(nr_prompt, max_tokens=2048, timeout=45)
+    if isinstance(nr_parsed, dict) and nr_parsed.get("summary"):
+        return {
+            "summary": str(nr_parsed.get("summary", "")).strip() or clean[:180],
+            "tags": [str(t).strip() for t in (nr_parsed.get("tags") or []) if str(t).strip()][:6],
+            "suggested_topic": str(nr_parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
+            "provider": f"9router/{_ninerouter_model()}",
+        }
+
     # 1) Google Gemini Free Tier API (when GEMINI_API_KEY is configured)
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
@@ -404,6 +419,32 @@ def translate_text(text: str, segments: list[dict], target_lang: str = "en", sou
             "provider": "same-language",
         }
 
+    # 0) 9Router combo 'j' (primary AI translation)
+    lang_map = {"en": "English", "vi": "Vietnamese", "ja": "Japanese", "ko": "Korean", "zh": "Chinese (Simplified)", "fr": "French"}
+    lang_label = lang_map.get(target_lang.lower(), "English")
+    seg_texts = [str(s.get("text", "")) for s in segments]
+    nr_prompt = (
+        f"Translate the transcript and every segment accurately and naturally into {lang_label}. "
+        'Return ONLY valid JSON: {"translated_text": "...", "translated_segments": ["..."]}. '
+        f"Keep translated_segments the exact same length ({len(seg_texts)}) as Segments.\n"
+        f"Text: {clean[:5000]}\nSegments: {json.dumps(seg_texts[:80], ensure_ascii=False)}"
+    )
+    nr_parsed = _ninerouter_json(nr_prompt, max_tokens=3072, timeout=50)
+    if isinstance(nr_parsed, dict) and (nr_parsed.get("translated_text") or nr_parsed.get("translated_segments")):
+        t_segs = nr_parsed.get("translated_segments") or []
+        out_segs = [
+            dict(s, translated_text=str(t_segs[i]).strip() if i < len(t_segs) and str(t_segs[i]).strip() else str(s.get("text", "")))
+            for i, s in enumerate(segments)
+        ]
+        full_tr = str(nr_parsed.get("translated_text", "")).strip() or " ".join(x["translated_text"] for x in out_segs).strip()
+        if full_tr:
+            return {
+                "translated_text": full_tr,
+                "translated_segments": out_segs,
+                "target_lang": target_lang,
+                "provider": f"9router/{_ninerouter_model()}",
+            }
+
     # 1) Google Gemini Free Tier API
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
@@ -496,6 +537,21 @@ def analyze_with_config(
     if prov == "local":
         return _offline_analyze_vietnamese(clean, topics)
 
+    if prov in ("9router", "auto") and _ninerouter_enabled(key if prov == "9router" else ""):
+        nr_prompt = (
+            'Phân tích lời chép sau và trả về DUY NHẤT JSON hợp lệ gồm 3 khóa: '
+            '{"summary": "tóm tắt súc tích 2-3 câu bằng tiếng Việt tự nhiên", "tags": ["3-5 từ khóa ngắn"], '
+            '"suggested_topic": "chọn 1 chủ đề từ ' + str(topics) + '"}.\nNội dung:\n' + clean[:6000]
+        )
+        nr_parsed = _ninerouter_json(nr_prompt, max_tokens=2048, timeout=45, api_key=key if prov == "9router" else "")
+        if isinstance(nr_parsed, dict) and nr_parsed.get("summary"):
+            return {
+                "summary": str(nr_parsed.get("summary", "")).strip() or clean[:180],
+                "tags": [str(t).strip() for t in (nr_parsed.get("tags") or []) if str(t).strip()][:6],
+                "suggested_topic": str(nr_parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
+                "provider": f"9router/{_ninerouter_model()}",
+            }
+
     if prov in ("gemini", "auto") and (key if prov == "gemini" else (key or os.environ.get("GEMINI_API_KEY", "").strip())):
         use_key = key or os.environ.get("GEMINI_API_KEY", "").strip()
         model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
@@ -572,7 +628,32 @@ def translate_with_config(
 ) -> dict:
     prov = (provider or "auto").strip().lower()
     key = (api_key or "").strip()
-    lang_label = "English" if target_lang == "en" else "Vietnamese"
+    lang_map = {"en": "English", "vi": "Vietnamese", "ja": "Japanese", "ko": "Korean", "zh": "Chinese (Simplified)", "fr": "French"}
+    lang_label = lang_map.get(target_lang.lower(), "English")
+
+    if prov in ("9router", "auto") and _ninerouter_enabled(key if prov == "9router" else ""):
+        seg_texts = [str(s.get("text", "")) for s in segments]
+        nr_prompt = (
+            f"Translate the transcript and every segment accurately and naturally into {lang_label}. "
+            'Return ONLY valid JSON: {"translated_text": "...", "translated_segments": ["..."]}. '
+            f"Keep translated_segments the exact same length ({len(seg_texts)}) as Segments.\n"
+            f"Text: {text[:5000]}\nSegments: {json.dumps(seg_texts[:80], ensure_ascii=False)}"
+        )
+        nr_parsed = _ninerouter_json(nr_prompt, max_tokens=3072, timeout=50, api_key=key if prov == "9router" else "")
+        if isinstance(nr_parsed, dict) and (nr_parsed.get("translated_text") or nr_parsed.get("translated_segments")):
+            t_segs = nr_parsed.get("translated_segments") or []
+            out_segs = [
+                dict(s, translated_text=str(t_segs[i]).strip() if i < len(t_segs) and str(t_segs[i]).strip() else str(s.get("text", "")))
+                for i, s in enumerate(segments)
+            ]
+            full_tr = str(nr_parsed.get("translated_text", "")).strip() or " ".join(x["translated_text"] for x in out_segs).strip()
+            if full_tr:
+                return {
+                    "translated_text": full_tr,
+                    "translated_segments": out_segs,
+                    "target_lang": target_lang,
+                    "provider": f"9router/{_ninerouter_model()}",
+                }
 
     if prov == "gemini" and key:
         model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
@@ -628,4 +709,173 @@ def translate_with_config(
             pass
 
     return translate_text(text, segments, target_lang, source_lang)
+
+
+# ---- 7. 9Router OpenAI-Compatible Client (model 'j' default) ----
+def _ninerouter_url() -> str:
+    return (os.environ.get("NINEROUTER_URL", "http://host.docker.internal:20128/v1") or "").strip().rstrip("/")
+
+
+def _ninerouter_model() -> str:
+    return (os.environ.get("NINEROUTER_MODEL", "j") or "j").strip()
+
+
+def _ninerouter_key(override: str = "") -> str:
+    return (override or os.environ.get("NINEROUTER_API_KEY", "") or "").strip()
+
+
+def _ninerouter_enabled(override: str = "") -> bool:
+    return bool(_ninerouter_key(override) and _ninerouter_url())
+
+
+def _extract_json(raw: str):
+    if not raw:
+        return None
+    s = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.IGNORECASE).strip()
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", s, flags=re.IGNORECASE)
+    if m:
+        s = m.group(1).strip()
+    try:
+        return json.loads(s)
+    except Exception:
+        pass
+    for open_ch, close_ch in (("{", "}"), ("[", "]")):
+        i = s.find(open_ch)
+        j = s.rfind(close_ch)
+        if i != -1 and j > i:
+            try:
+                return json.loads(s[i : j + 1])
+            except Exception:
+                pass
+    return None
+
+
+def _ninerouter_chat(
+    messages: list[dict],
+    *,
+    max_tokens: int = 2048,
+    timeout: int = 45,
+    api_key: str = "",
+) -> str | None:
+    key = _ninerouter_key(api_key)
+    base = _ninerouter_url()
+    if not key or not base:
+        return None
+    payload = {
+        "model": _ninerouter_model(),
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+        "stream": False,
+    }
+    try:
+        res = _http_json(
+            f"{base}/chat/completions",
+            payload,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=timeout,
+        )
+        choices = res.get("choices") or []
+        if not choices:
+            return None
+        msg = choices[0].get("message") or {}
+        content = (msg.get("content") or "").strip()
+        if content:
+            return re.sub(r"<think>[\s\S]*?</think>", "", content, flags=re.IGNORECASE).strip()
+        return None
+    except Exception:
+        return None
+
+
+def _ninerouter_json(prompt: str, *, max_tokens: int = 2048, timeout: int = 45, api_key: str = ""):
+    raw = _ninerouter_chat(
+        [
+            {"role": "system", "content": "You are a precise Vietnamese/English AI assistant for S2T. Output ONLY valid JSON with no extra commentary."},
+            {"role": "user", "content": prompt},
+        ],
+        max_tokens=max_tokens,
+        timeout=timeout,
+        api_key=api_key,
+    )
+    return _extract_json(raw or "")
+
+
+def chat_with_ninerouter(query: str, top_matches: list[dict], api_key: str = "") -> tuple[str | None, str]:
+    """Synthesize a concise, strictly S2T-scoped Vietnamese answer via 9router model j."""
+    if not _ninerouter_enabled(api_key):
+        return None, "offline-vi"
+    ctx_lines = []
+    for i, m in enumerate(top_matches[:5], 1):
+        ts = f"{int(m.get('start', 0) // 60):02d}:{int(m.get('start', 0) % 60):02d}"
+        spk = f" ({m.get('speaker')})" if m.get("speaker") else ""
+        ctx_lines.append(f"{i}. [{m.get('title')}] moc {ts}{spk}: {m.get('snippet', '')}")
+    ctx_block = "\n".join(ctx_lines) if ctx_lines else "(Khong co ban ghi nao khop truc tiep)"
+    ans = _ninerouter_chat(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "Bạn là Trợ lý Trí nhớ S2T (ứng dụng kho ghi âm, chép lời, dịch, tóm tắt AI, lọc ồn DeepFilterNet3, cửa sổ nổi PiP). "
+                    "CHỈ trả lời câu hỏi về các bản ghi trong kho S2T hoặc tính năng của ứng dụng S2T. "
+                    "Trả lời tiếng Việt tự nhiên, ngắn gọn, rõ ràng (tối đa 5 câu), trích đúng tên bản ghi và mốc thời gian nếu có."
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"Câu hỏi người dùng: {query}\n\nCác bản ghi tìm thấy trong kho S2T:\n{ctx_block}",
+            },
+        ],
+        max_tokens=1024,
+        timeout=40,
+        api_key=api_key,
+    )
+    if ans:
+        return ans, f"9router/{_ninerouter_model()}"
+    return None, "offline-vi"
+
+
+def classify_batch_with_ninerouter(items: list[dict], api_key: str = "") -> list[dict] | None:
+    """Batch-classify & sort S2T recordings using 9router model j."""
+    if not items or not _ninerouter_enabled(api_key):
+        return None
+    compact = [
+        {
+            "id": it.get("id"),
+            "title": str(it.get("title", ""))[:120],
+            "excerpt": str(it.get("summary") or it.get("transcript") or "")[:240],
+        }
+        for it in items[:40]
+    ]
+    allowed_topics = [
+        "Cuộc họp & Công việc",
+        "Học thuật & IELTS",
+        "Kiểm thử Lọc ồn & Âm thanh",
+        "Video & YouTube",
+        "Giao thông & Đời sống",
+        "Tổng hợp & Ghi chú",
+    ]
+    prompt = (
+        "Phân loại và gắn nhãn (tags) cho danh sách bản ghi âm S2T sau. "
+        f"Chọn topic từ danh sách: {json.dumps(allowed_topics, ensure_ascii=False)}. "
+        'Trả về DUY NHẤT JSON dạng {"classified": [{"id": 1, "topic": "...", "tags": "tag1, tag2, tag3", "confidence": 0.92}]}.\n'
+        f"Danh sách:\n{json.dumps(compact, ensure_ascii=False)}"
+    )
+    parsed = _ninerouter_json(prompt, max_tokens=2048, timeout=45, api_key=api_key)
+    if isinstance(parsed, dict) and isinstance(parsed.get("classified"), list) and parsed["classified"]:
+        out = []
+        for row in parsed["classified"]:
+            if isinstance(row, dict) and "id" in row:
+                tags_val = row.get("tags", "")
+                if isinstance(tags_val, list):
+                    tags_val = ", ".join(str(x).strip() for x in tags_val if str(x).strip())
+                out.append({
+                    "id": int(row["id"]),
+                    "topic": str(row.get("topic") or "Tổng hợp & Ghi chú").strip(),
+                    "tags": str(tags_val or "s2t, auto-ai").strip(),
+                    "confidence": round(float(row.get("confidence", 0.9) or 0.9), 2),
+                })
+        if out:
+            return out
+    return None
+
 
