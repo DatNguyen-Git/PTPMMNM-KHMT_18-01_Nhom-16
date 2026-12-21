@@ -805,6 +805,7 @@
 
     if (!saveToDb) return null;
     if (fullBlob && fullBlob.size > 2000) {
+      statusLbl.textContent = "Đang tách nhạc nền & chép lại bằng AI chính xác cao...";
       const b64 = await new Promise((resolve) => {
         const rd = new FileReader();
         rd.onloadend = () => resolve(String(rd.result || "").split(",")[1] || "");
@@ -812,7 +813,7 @@
       });
       return await new Promise((resolve) => {
         chrome.runtime.sendMessage(
-          { type: "S2T_UPLOAD_CALL", server: s2tServer, audioB64: b64, mimeType: "audio/webm", title: document.title.slice(0, 70), source_info: `Extension v7.0 (${location.hostname}): ${location.href}` },
+          { type: "S2T_UPLOAD_CALL", server: s2tServer, audioB64: b64, mimeType: "audio/webm", language: activeLang, title: document.title.slice(0, 70), source_info: `Extension v7.8 (${location.hostname}): ${location.href}` },
           (res) => resolve(res?.data?.data?.id || null)
         );
       });

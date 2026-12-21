@@ -10,19 +10,21 @@ final class AsrClient
         string $originalFilename,
         int $recordingId,
         ?string $simulateError = null,
-        bool $denoise = false
+        bool $denoise = false,
+        bool $accurateMode = false,
+        string $language = 'auto'
     ): array {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/transcribe';
-        $timeout = max(2, Config::getInt('ASR_TIMEOUT_SECONDS', 30));
+        $timeout = max(2, Config::getInt('ASR_TIMEOUT_SECONDS', 120));
 
         if (!is_file($filePath)) {
             return ['ok' => false, 'error' => 'Không tìm thấy tệp âm thanh để gửi sang dịch vụ ASR.'];
         }
 
         if (function_exists('curl_init')) {
-            return self::sendWithCurl($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise);
+            return self::sendWithCurl($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise, $accurateMode, $language);
         }
-        return self::sendWithStreams($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise);
+        return self::sendWithStreams($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise, $accurateMode, $language);
     }
 
     public static function transcribeStream(
@@ -281,12 +283,14 @@ final class AsrClient
         string $originalFilename,
         int $recordingId,
         ?string $simulateError,
-        bool $denoise
+        bool $denoise,
+        bool $accurateMode = false,
+        string $language = 'auto'
     ): array {
         $ch = curl_init($url);
         $postFields = [
             'recording_id' => (string)$recordingId,
-            'language' => 'vi',
+            'language' => $language !== '' ? $language : 'auto',
             'file' => new CURLFile($filePath, 'application/octet-stream', $originalFilename),
         ];
         if ($simulateError !== null && $simulateError !== '') {
@@ -294,6 +298,9 @@ final class AsrClient
         }
         if ($denoise) {
             $postFields['denoise'] = '1';
+        }
+        if ($accurateMode) {
+            $postFields['accurate_mode'] = '1';
         }
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -321,17 +328,22 @@ final class AsrClient
         string $originalFilename,
         int $recordingId,
         ?string $simulateError,
-        bool $denoise
+        bool $denoise,
+        bool $accurateMode = false,
+        string $language = 'auto'
     ): array {
         $boundary = '----Nhom16Asr' . bin2hex(random_bytes(8));
         $eol = "\r\n";
         $body = '';
-        $fields = ['recording_id' => (string)$recordingId, 'language' => 'vi'];
+        $fields = ['recording_id' => (string)$recordingId, 'language' => $language !== '' ? $language : 'auto'];
         if ($simulateError !== null && $simulateError !== '') {
             $fields['simulate_error'] = $simulateError;
         }
         if ($denoise) {
             $fields['denoise'] = '1';
+        }
+        if ($accurateMode) {
+            $fields['accurate_mode'] = '1';
         }
         foreach ($fields as $name => $val) {
             $body .= "--{$boundary}{$eol}Content-Disposition: form-data; name=\"{$name}\"{$eol}{$eol}{$val}{$eol}";

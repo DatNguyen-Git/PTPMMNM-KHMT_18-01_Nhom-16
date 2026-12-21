@@ -201,6 +201,70 @@ def health() -> dict:
     }
 
 
+def _isolate_vocals_remove_bgm(src_path: Path) -> tuple[Path, bool, str]:
+    """Strip background music & ambient noise before Pass-2 high-accuracy ASR.
+
+    Pipeline (CPU-optimized, zero extra GPU needed):
+      1. Optional MVSEP cloud separation if MVSEP_API_KEY is configured.
+      2. FFmpeg vocal pre-isolation: center-channel boost (attenuate wide-panned stereo BGM),
+         highpass=95Hz (cut sub-bass/kick), lowpass=7600Hz (cut cymbal hiss), resample 48kHz mono.
+      3. DeepFilterNet3 (/usr/local/bin/deep-filter) 48kHz full-band neural speech enhancement.
+      4. Broadcast vocal loudness normalization (loudnorm + acompressor) to 16kHz mono WAV.
+    """
+    denoised_path, mvsep_ok, _ = mvsep_denoise_if_configured(src_path)
+    target_in = denoised_path if mvsep_ok else src_path
+
+    work_dir = Path(tempfile.mkdtemp(prefix="s2t_vsep_"))
+    in48 = work_dir / "vocal_48k.wav"
+    out16 = Path(tempfile.NamedTemporaryFile(delete=False, suffix=".clean16k.wav").name)
+    try:
+        # Step 1: Center-channel vocal pre-isolation + band focus -> 48kHz mono
+        pre_af = "stereotools=mlev=1:slev=0.35,highpass=f=95,lowpass=f=7600,afftdn=nr=12:nf=-28:tn=1"
+        r48 = subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(target_in), "-vn", "-af", pre_af, "-ar", "48000", "-ac", "1", str(in48)],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r48.returncode != 0 or not in48.exists():
+            # Fallback if input is mono and stereotools complains
+            r48 = subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(target_in), "-vn", "-af", "highpass=f=95,lowpass=f=7600,afftdn=nr=14:nf=-26:tn=1", "-ar", "48000", "-ac", "1", str(in48)],
+                capture_output=True, text=True, timeout=60,
+            )
+
+        df_bin = Path("/usr/local/bin/deep-filter")
+        clean_src = in48
+        engine_tag = "vocal-isolation+ffmpeg"
+        if r48.returncode == 0 and in48.exists() and df_bin.exists():
+            df_out = work_dir / "df_out"
+            df_out.mkdir(exist_ok=True)
+            rdf = subprocess.run([str(df_bin), str(in48), "-o", str(df_out)], capture_output=True, text=True, timeout=120)
+            df_wav = df_out / in48.name
+            if rdf.returncode == 0 and df_wav.exists() and df_wav.stat().st_size > 1000:
+                clean_src = df_wav
+                engine_tag = "mvsep+vocal-isolation+deepfilternet3" if mvsep_ok else "vocal-isolation+deepfilternet3"
+
+        if clean_src.exists():
+            r16 = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", str(clean_src), "-ar", "16000", "-ac", "1",
+                    "-af", "acompressor=threshold=-20dB:ratio=2.5:attack=5:release=50,loudnorm=I=-16:TP=-1.5:LRA=11",
+                    str(out16),
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            if r16.returncode == 0 and out16.exists() and out16.stat().st_size > 1000:
+                return out16, True, engine_tag
+
+        out16.unlink(missing_ok=True)
+        return target_in, mvsep_ok, ("mvsep" if mvsep_ok else "denoise-fallback")
+    finally:
+        import shutil as _shutil
+        _shutil.rmtree(work_dir, ignore_errors=True)
+        if mvsep_ok and denoised_path != src_path and denoised_path != out16:
+            denoised_path.unlink(missing_ok=True)
+
+
 @app.post("/transcribe")
 async def transcribe(
     file: UploadFile = File(...),
@@ -208,6 +272,7 @@ async def transcribe(
     language: str = Form("vi"),
     simulate_error: str | None = Form(None),
     denoise: str | None = Form(None),
+    accurate_mode: str | None = Form(None),
 ) -> dict:
     if simulate_error == "timeout":
         raise HTTPException(status_code=504, detail="ASR service timeout simulated")
@@ -229,9 +294,10 @@ async def transcribe(
     denoised_path = tmp_path
     denoise_applied = False
     denoise_note = "not requested"
+    use_accurate = str(accurate_mode or "").lower() in ("1", "true", "on", "yes")
     try:
-        if str(denoise or "").lower() in ("1", "true", "on", "yes"):
-            denoised_path, denoise_applied, denoise_note = mvsep_denoise_if_configured(tmp_path)
+        if str(denoise or "").lower() in ("1", "true", "on", "yes") or use_accurate:
+            denoised_path, denoise_applied, denoise_note = await asyncio.to_thread(_isolate_vocals_remove_bgm, tmp_path)
 
         dur = _wav_duration(denoised_path)
         engine = _active_engine()
@@ -245,10 +311,14 @@ async def transcribe(
         elif engine == "gemini":
             result = transcribe_gemini_audio(denoised_path, language)
         elif engine == "faster-whisper":
-            result = await asyncio.to_thread(_run_faster_whisper_sync, denoised_path, language, dur)
+            result = await asyncio.to_thread(_run_faster_whisper_sync, denoised_path, language, dur, use_accurate)
 
         if result is None:
             result = _mock_transcribe(orig_name, dur)
+
+        model_label = str(result.get("model") or "unknown")
+        if denoise_applied and "deepfilternet3" in denoise_note and "+bgm-clean" not in model_label:
+            model_label = f"{model_label}+bgm-clean"
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         return {
@@ -258,7 +328,7 @@ async def transcribe(
             "segments": diarize_segments_by_voice(denoised_path, result["segments"], fallback_fn=assign_offline_speakers),
             "language": language,
             "duration_sec": result["duration_sec"] or dur,
-            "model": result["model"],
+            "model": model_label,
             "latency_ms": latency_ms,
             "denoise_applied": denoise_applied,
             "denoise_note": denoise_note,
@@ -789,22 +859,26 @@ def _regroup_words_into_sentences(raw_segments: list) -> list[dict]:
 
 
 
-def _run_faster_whisper_sync(denoised_path: Path, language: str, dur: float) -> dict:
+def _run_faster_whisper_sync(denoised_path: Path, language: str, dur: float, accurate_mode: bool = False) -> dict:
     model = _get_whisper_model()
-    req_lang = None if (not language or language.lower() in ("auto", "vi")) else language
+    lang_norm = (language or "").strip().lower()
+    req_lang = None if (not lang_norm or lang_norm == "auto") else lang_norm
     segments_iter, info = model.transcribe(
         str(denoised_path),
         language=req_lang,
         beam_size=5,
         best_of=5,
+        patience=1.2 if accurate_mode else 1.0,
         temperature=0.0,
         word_timestamps=True,
         condition_on_previous_text=True,
+        no_speech_threshold=0.58 if accurate_mode else 0.6,
+        compression_ratio_threshold=2.2 if accurate_mode else 2.4,
         vad_filter=True,
         vad_parameters={
-            "threshold": 0.35,
-            "min_silence_duration_ms": 600,
-            "speech_pad_ms": 400,
+            "threshold": 0.40 if accurate_mode else 0.35,
+            "min_silence_duration_ms": 450 if accurate_mode else 600,
+            "speech_pad_ms": 250 if accurate_mode else 400,
         },
     )
     raw_segs = list(segments_iter)
