@@ -490,6 +490,28 @@ try {
             echo $rec['effective_transcript'];
             exit;
 
+        case 'live_chunk':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Method not allowed'], 405);
+            }
+            $file = $_FILES['audio'] ?? $_FILES['file'] ?? null;
+            if (!$file || !is_file((string)($file['tmp_name'] ?? ''))) {
+                jsonOut(['ok' => false, 'error' => 'Missing audio chunk'], 422);
+            }
+            $orig = basename((string)($file['name'] ?? 'chunk.webm'));
+            $lang = trim((string)($_POST['language'] ?? 'vi')) ?: 'vi';
+            $asr = AsrClient::transcribeStream((string)$file['tmp_name'], $orig, $lang);
+            if (!$asr['ok']) {
+                jsonOut(['ok' => false, 'error' => (string)($asr['error'] ?? 'ASR chunk failed')], 502);
+            }
+            jsonOut([
+                'ok' => true,
+                'text' => (string)($asr['text'] ?? ''),
+                'segments' => (array)($asr['segments'] ?? []),
+                'model' => (string)($asr['model'] ?? ''),
+                'latency_ms' => (int)($asr['latency_ms'] ?? 0),
+            ]);
+
         case 'save_live_transcript':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);

@@ -25,6 +25,39 @@ final class AsrClient
         return self::sendWithStreams($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise);
     }
 
+    public static function transcribeStream(string $filePath, string $originalFilename, string $language = 'vi'): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/transcribe-stream';
+        if (!is_file($filePath)) {
+            return ['ok' => false, 'error' => 'Missing audio chunk'];
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => [
+                'language' => $language,
+                'file' => new CURLFile($filePath, 'application/octet-stream', $originalFilename),
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $json = is_string($raw) ? json_decode($raw, true) : null;
+        if ($code >= 200 && $code < 300 && is_array($json)) {
+            return [
+                'ok' => true,
+                'text' => (string)($json['text'] ?? ''),
+                'segments' => is_array($json['segments'] ?? null) ? $json['segments'] : [],
+                'model' => (string)($json['model'] ?? ''),
+                'latency_ms' => (int)($json['latency_ms'] ?? 0),
+            ];
+        }
+        return ['ok' => false, 'error' => 'Stream ASR unavailable (HTTP ' . $code . ')'];
+    }
+
     public static function analyze(string $text, array $topicNames = [], array $aiCfg = []): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/analyze';
