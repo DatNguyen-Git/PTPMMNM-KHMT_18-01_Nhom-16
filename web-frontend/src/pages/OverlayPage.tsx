@@ -124,20 +124,13 @@ export function OverlayPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select value={bgMode} onChange={(e) => setBgMode(e.target.value as BgMode)} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs">
-              <option value="glass">Nền tối Studio</option>
-              <option value="chroma">Phông xanh OBS (#00b140)</option>
-              <option value="transparent">Trong suốt (Transparent)</option>
-            </select>
+            <S2TSelect value={bgMode} onChange={(v) => setBgMode(v as any)} options={[ {value: 'solid', label: 'Solid'}, {value: 'gradient', label: 'Gradient'} ]} />
             <label className="inline-flex items-center gap-1 text-slate-300">
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <input type="range" min={18} max={46} value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="w-16 accent-cyan-400" />
               <span className="font-mono w-7">{fontSize}</span>
             </label>
-            <select value={liveLang} onChange={(e) => setLiveLang(e.target.value as "vi-VN" | "en-US")} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs">
-              <option value="vi-VN">Mic VN</option>
-              <option value="en-US">Mic EN</option>
-            </select>
+            <S2TSelect value={liveLang} onChange={(v) => setLiveLang(v as any)} options={[ {value: 'vi-VN', label: 'Tiáº¿ng Viá»‡t'}, {value: 'en-US', label: 'English'} ]} />
             <button type="button" onClick={toggleLiveMic} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${liveOn ? "bg-rose-600 text-white" : "bg-cyan-500 text-slate-950"}`}>
               {liveOn ? <Square className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
               {liveOn ? "Dừng" : "Thu Live"}

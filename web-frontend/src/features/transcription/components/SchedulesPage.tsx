@@ -227,13 +227,7 @@ export function SchedulesPage() {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-1">Nền tảng</label>
-                <select value={platform} onChange={(e) => setPlatform(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm">
-                  <option>Google Meet</option>
-                  <option>Discord</option>
-                  <option>Zoom</option>
-                  <option>Microsoft Teams</option>
-                  <option>Thu âm trực tiếp</option>
-                </select>
+                <S2TSelect value={platform} onChange={(v) => setPlatform(v)} options={[ {value: 'web', label: 'Web'}, {value: 'mobile', label: 'Mobile'} ]} />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-1">Thời lượng (phút)</label>
