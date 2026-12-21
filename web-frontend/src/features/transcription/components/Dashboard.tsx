@@ -98,7 +98,10 @@ export function Dashboard() {
   const [upSource, setUpSource] = useState("Tự thu nhóm 16");
   const [upDenoise, setUpDenoise] = useState(false);
   const [upConsent, setUpConsent] = useState(true);
-  const [upFile, setUpFile] = useState<File | null>(null);
+  const [upFiles, setUpFiles] = useState<File[]>([]);
+  const [batchStatus, setBatchStatus] = useState<Record<string, { state: "queued" | "uploading" | "done" | "error"; detail?: string }>>({});
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
@@ -236,7 +239,7 @@ export function Dashboard() {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: mr.mimeType || "audio/webm" });
         const f = new File([blob], `s2t_mic_${Date.now()}.webm`, { type: blob.type });
-        setUpFile(f);
+        setUpFiles((prev) => [...prev, f]);
         if (!upTitle) setUpTitle(`Bản thu trực tiếp ${new Date().toLocaleTimeString("vi-VN")}`);
         showToast(`Đã ghi âm xong (${(blob.size / 1024).toFixed(1)} KB) — sẵn sàng chép lời!`);
       };
@@ -274,39 +277,121 @@ export function Dashboard() {
     }
   };
 
+  const fileKey = (f: File) => `${f.name}::${f.size}::${f.lastModified}`;
+  const isVideoMedia = (f: File) =>
+    f.type.startsWith("video/") ||
+    /\.(mp4|mov|mkv|avi|wmv|flv|ts|m2ts|mts|3gp|3g2|mpg|mpeg|m4v|ogv|asf|vob|rmvb)$/i.test(f.name);
+  const fmtBytes = (b: number) =>
+    b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+
+  const appendBatchFiles = (list: FileList | File[]) => {
+    const incoming = Array.from(list || []).filter((f) => f && f.size > 0);
+    if (!incoming.length) return;
+    setUpFiles((prev) => {
+      const seen = new Set(prev.map(fileKey));
+      const merged = [...prev];
+      for (const f of incoming) {
+        if (!seen.has(fileKey(f))) {
+          seen.add(fileKey(f));
+          merged.push(f);
+        }
+      }
+      return merged;
+    });
+  };
+
+  const removeBatchFile = (key: string) => {
+    setUpFiles((prev) => prev.filter((f) => fileKey(f) !== key));
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!upFile) {
-      showToast("Vui lòng chọn tệp âm thanh hoặc thu âm trực tiếp.", true);
+    if (upFiles.length === 0) {
+      showToast("Vui lòng chọn ít nhất 1 tệp âm thanh/video hoặc thu âm trực tiếp.", true);
       return;
     }
     setUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append("title", upTitle.trim() || upFile.name);
-      fd.append("topic_id", upTopic || "1");
-      fd.append("recorded_at", upDate);
-      fd.append("source_info", upSource);
-      fd.append("consent_confirmed", upConsent ? "1" : "0");
-      if (upDenoise) fd.append("denoise", "1");
-      fd.append("audio", upFile);
+    const total = upFiles.length;
+    setBatchProgress({ current: 0, total });
+    const initMap: Record<string, { state: "queued" | "uploading" | "done" | "error"; detail?: string }> = {};
+    upFiles.forEach((f) => { initMap[fileKey(f)] = { state: "queued" }; });
+    setBatchStatus(initMap);
 
-      const res = await fetch("/api.php?action=upload", {
-        method: "POST",
-        headers: { "X-User-Role": "editor" },
-        body: fd,
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error || "Tải lên thất bại");
-      setUploadOpen(false);
-      setUpTitle("");
-      setUpFile(null);
-      showToast("Đã tải lên, chép lời & phân tích AI thành công!");
-      await loadRecordings();
-    } catch (err: any) {
-      showToast(err?.message || "Lỗi tải lên", true);
+    let okCount = 0;
+    let failCount = 0;
+    const prefix = upTitle.trim();
+
+    try {
+      for (let i = 0; i < upFiles.length; i++) {
+        const f = upFiles[i];
+        const k = fileKey(f);
+        const cleanName = f.name.replace(/\.[^/.]+$/, "") || f.name;
+        const itemTitle = total === 1
+          ? (prefix || cleanName)
+          : (prefix ? `${prefix} — ${cleanName}` : cleanName);
+
+        setBatchProgress({ current: i + 1, total });
+        setBatchStatus((prev) => ({
+          ...prev,
+          [k]: { state: "uploading", detail: "Đang nén .ogg & chép lời AI..." },
+        }));
+
+        try {
+          const fd = new FormData();
+          fd.append("title", itemTitle);
+          fd.append("topic_id", upTopic || "1");
+          fd.append("recorded_at", upDate);
+          fd.append("source_info", upSource);
+          fd.append("consent_confirmed", upConsent ? "1" : "0");
+          if (upDenoise) {
+            fd.append("denoise", "1");
+            fd.append("accurate_mode", "1");
+          }
+          fd.append(isVideoMedia(f) ? "video" : "audio", f);
+
+          const res = await fetch("/api.php?action=upload", {
+            method: "POST",
+            headers: { "X-User-Role": "editor" },
+            body: fd,
+          });
+          const json = await res.json();
+          if (!res.ok || !json.ok) throw new Error(json.error || "Tải lên thất bại");
+
+          const savedPct = json?.media_optimization?.saved_pct;
+          okCount++;
+          setBatchStatus((prev) => ({
+            ...prev,
+            [k]: {
+              state: "done",
+              detail: typeof savedPct === "number" && savedPct > 0 ? `Xong · nhẹ hơn ${savedPct}% (.ogg)` : "Xong",
+            },
+          }));
+          await loadRecordings();
+        } catch (err: any) {
+          failCount++;
+          setBatchStatus((prev) => ({
+            ...prev,
+            [k]: { state: "error", detail: err?.message || "Lỗi tải lên" },
+          }));
+        }
+      }
+
+      if (failCount === 0) {
+        setUploadOpen(false);
+        setUpTitle("");
+        setUpFiles([]);
+        setBatchStatus({});
+        showToast(
+          total === 1
+            ? "Đã nén siêu nhẹ (.ogg), chép lời & phân tích AI thành công!"
+            : `Đã tải lên hàng loạt thành công ${okCount}/${total} tệp audio/video!`
+        );
+      } else {
+        showToast(`Hoàn tất batch: ${okCount} thành công, ${failCount} lỗi.`, true);
+      }
     } finally {
       setUploading(false);
+      setBatchProgress(null);
     }
   };
 
@@ -828,13 +913,14 @@ export function Dashboard() {
             ) : (
             <form onSubmit={handleUploadSubmit} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1">Tên bản ghi *</label>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1">
+                  {upFiles.length > 1 ? "Tiền tố tên bản ghi (tùy chọn — để trống sẽ lấy tên từng tệp)" : "Tên bản ghi (tùy chọn — để trống sẽ lấy tên tệp)"}
+                </label>
                 <input
                   type="text"
-                  required
                   value={upTitle}
                   onChange={(e) => setUpTitle(e.target.value)}
-                  placeholder="VD: Phỏng vấn sinh viên An"
+                  placeholder={upFiles.length > 1 ? "VD: Bài giảng Tuần 5 (tự ghép tên từng tệp)" : "VD: Phỏng vấn sinh viên An"}
                   className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
                 />
               </div>
@@ -867,28 +953,110 @@ export function Dashboard() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1">
-                  Tệp âm thanh (WAV, MP3, OGG, FLAC, M4A, WEBM · ≤ 120s) *
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    onChange={(e) => setUpFile(e.target.files?.[0] || null)}
-                    className="flex-1 text-xs px-2.5 py-2 rounded-xl border border-cyan-500/30 bg-background"
-                  />
-                  <button
-                    type="button"
-                    onClick={toggleMic}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                      recordingMic ? "bg-red-600 text-white" : "s2t-pill"
-                    }`}
-                  >
-                    {recordingMic ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                    {recordingMic ? "Dừng thu" : "Thu Micro"}
-                  </button>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-muted-foreground">
+                    Chọn nhiều tệp Audio &amp; Video cùng lúc (mọi định dạng → tự nén .ogg siêu nhẹ) *
+                  </label>
+                  {upFiles.length > 1 && !uploading && (
+                    <button
+                      type="button"
+                      onClick={() => { setUpFiles([]); setBatchStatus({}); }}
+                      className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      Xóa tất cả ({upFiles.length})
+                    </button>
+                  )}
                 </div>
-                {upFile && <p className="text-xs text-cyan-400 mt-1">Đã chọn: {upFile.name}</p>}
+                <div
+                  onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragActive(false);
+                    if (e.dataTransfer.files?.length) appendBatchFiles(e.dataTransfer.files);
+                  }}
+                  className={`rounded-xl border border-dashed p-3 transition ${
+                    dragActive ? "border-cyan-400 bg-cyan-500/10" : "border-cyan-500/35 bg-background/60"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      data-testid="s2t-batch-file-input"
+                      type="file"
+                      multiple
+                      accept="audio/*,video/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.oga,.opus,.wma,.amr,.aiff,.caf,.ac3,.webm,.mp4,.mov,.mkv,.avi,.wmv,.flv,.ts,.m2ts,.3gp,.mpg,.mpeg,.m4v,.ogv,.asf"
+                      onChange={(e) => {
+                        if (e.target.files?.length) appendBatchFiles(e.target.files);
+                        e.target.value = "";
+                      }}
+                      className="flex-1 text-xs px-2.5 py-2 rounded-xl border border-cyan-500/30 bg-background"
+                    />
+                    <button
+                      type="button"
+                      onClick={toggleMic}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                        recordingMic ? "bg-red-600 text-white" : "s2t-pill"
+                      }`}
+                    >
+                      {recordingMic ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                      {recordingMic ? "Dừng thu" : "Thu Micro"}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1.5">
+                    Kéo thả hoặc chọn cùng lúc nhiều file WAV, MP3, FLAC, M4A, OGG, WMA, MP4, MKV, MOV, AVI, WEBM… (tối đa 200 MB/tệp)
+                  </p>
+                </div>
+
+                {upFiles.length > 0 && (
+                  <div data-testid="s2t-batch-queue" className="mt-2 max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                    {upFiles.map((f) => {
+                      const k = fileKey(f);
+                      const st = batchStatus[k];
+                      const isVid = isVideoMedia(f);
+                      return (
+                        <div key={k} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-700/70 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${isVid ? "bg-violet-500/25 text-violet-300" : "bg-cyan-500/20 text-cyan-300"}`}>
+                              {isVid ? "VIDEO" : "AUDIO"}
+                            </span>
+                            <span className="truncate font-medium text-foreground" title={f.name}>{f.name}</span>
+                            <span className="text-[10px] text-muted-foreground shrink-0">{fmtBytes(f.size)}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {st?.state === "uploading" && <span className="text-[11px] text-cyan-400 animate-pulse">{st.detail}</span>}
+                            {st?.state === "done" && <span className="text-[11px] text-emerald-400">✓ {st.detail}</span>}
+                            {st?.state === "error" && <span className="text-[11px] text-rose-400" title={st.detail}>✕ Lỗi</span>}
+                            {!uploading && (
+                              <button
+                                type="button"
+                                onClick={() => removeBatchFile(k)}
+                                className="text-slate-400 hover:text-rose-400 cursor-pointer px-1"
+                                title="Bỏ tệp này"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {batchProgress && (
+                  <div className="mt-2 space-y-1">
+                    <div className="flex justify-between text-[11px] text-cyan-300 font-medium">
+                      <span>Đang xử lý hàng loạt {batchProgress.current}/{batchProgress.total} tệp...</span>
+                      <span>{Math.round((batchProgress.current / batchProgress.total) * 100)}%</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
+                        style={{ width: `${Math.round((batchProgress.current / batchProgress.total) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <label className="flex items-start gap-2 text-xs cursor-pointer">
@@ -898,7 +1066,7 @@ export function Dashboard() {
                   onChange={(e) => setUpDenoise(e.target.checked)}
                   className="mt-0.5"
                 />
-                <span>Khử nhiễu &amp; tách giọng nói trước khi chép lời (MVSEP Free API)</span>
+                <span>Tách nhạc nền &amp; khử nhiễu trước khi chép lời (DeepFilterNet3 + Vocal Isolation)</span>
               </label>
 
               <label className="flex items-start gap-2 text-xs cursor-pointer">
@@ -915,17 +1083,20 @@ export function Dashboard() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={uploading}
                   onClick={() => setUploadOpen(false)}
-                  className="px-4 py-2 rounded-xl text-sm border border-border hover:bg-accent cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-sm border border-border hover:bg-accent cursor-pointer disabled:opacity-50"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  disabled={uploading}
+                  disabled={uploading || upFiles.length === 0}
                   className="s2t-btn-primary px-5 py-2 rounded-xl text-sm font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  {uploading ? "Đang chép lời & phân tích AI..." : "Tải lên & Chép lời AI"}
+                  {uploading
+                    ? (batchProgress ? `Đang xử lý ${batchProgress.current}/${batchProgress.total}...` : "Đang xử lý AI...")
+                    : (upFiles.length > 1 ? `Tải lên ${upFiles.length} tệp & Chép lời AI` : "Tải lên & Chép lời AI")}
                 </button>
               </div>
             </form>
