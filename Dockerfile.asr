@@ -1,7 +1,12 @@
 FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates bzip2 \
     && curl -fSL "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl" -o /usr/local/bin/deep-filter \
     && chmod +x /usr/local/bin/deep-filter \
+    && mkdir -p /app/models \
+    && curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09.tar.bz2" -o /tmp/sherpa-vi.tar.bz2 \
+    && tar -xjf /tmp/sherpa-vi.tar.bz2 -C /app/models \
+    && mv /app/models/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09 /app/models/sherpa-vi \
+    && rm -f /tmp/sherpa-vi.tar.bz2 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY asr-python/requirements.txt ./

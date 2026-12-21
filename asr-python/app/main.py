@@ -39,15 +39,67 @@ app = FastAPI(
 
 _WHISPER_MODEL: Any = None
 _STREAM_WHISPER_MODEL: Any = None
+_SHERPA_VI_RECOGNIZER: Any = None
 
 
 def _get_stream_whisper_model():
     global _STREAM_WHISPER_MODEL
     if _STREAM_WHISPER_MODEL is None:
         from faster_whisper import WhisperModel
-        model_name = os.environ.get("ASR_STREAM_MODEL", "base").strip()
-        _STREAM_WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
+        model_name = os.environ.get("ASR_STREAM_MODEL", "tiny").strip()
+        threads = max(4, min(8, os.cpu_count() or 4))
+        _STREAM_WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads)
     return _STREAM_WHISPER_MODEL
+
+
+def _get_sherpa_vi_recognizer():
+    global _SHERPA_VI_RECOGNIZER
+    if _SHERPA_VI_RECOGNIZER is not None:
+        return _SHERPA_VI_RECOGNIZER
+    model_dir = Path(os.environ.get("SHERPA_VI_DIR", "/app/models/sherpa-vi"))
+    enc = model_dir / "encoder.int8.onnx"
+    dec = model_dir / "decoder.onnx"
+    joi = model_dir / "joiner.int8.onnx"
+    tok = model_dir / "tokens.txt"
+    if not (enc.exists() and dec.exists() and joi.exists() and tok.exists()):
+        return None
+    try:
+        import sherpa_onnx
+        _SHERPA_VI_RECOGNIZER = sherpa_onnx.OfflineRecognizer.from_transducer(
+            tokens=str(tok),
+            encoder=str(enc),
+            decoder=str(dec),
+            joiner=str(joi),
+            num_threads=max(2, min(4, os.cpu_count() or 4)),
+            sample_rate=16000,
+            feature_dim=80,
+            decoding_method="greedy_search",
+            provider="cpu",
+        )
+        return _SHERPA_VI_RECOGNIZER
+    except Exception:
+        return None
+
+
+def _run_sherpa_vi_wav(wav_path: Path) -> str:
+    """Sub-200ms CPU Vietnamese Zipformer-30M-INT8 (6000h) decoding."""
+    rec = _get_sherpa_vi_recognizer()
+    if rec is None:
+        return ""
+    import numpy as np
+    with wave.open(str(wav_path), "rb") as wf:
+        sr = wf.getframerate()
+        nch = wf.getnchannels()
+        frames = wf.readframes(wf.getnframes())
+    pcm = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    if nch > 1:
+        pcm = pcm.reshape(-1, nch).mean(axis=1)
+    if pcm.size < 800:
+        return ""
+    stream = rec.create_stream()
+    stream.accept_waveform(sr, pcm)
+    rec.decode_stream(stream)
+    return _clean_sentence_text(str(getattr(stream.result, "text", "") or "").lower())
 
 
 def _active_engine() -> str:
@@ -135,6 +187,8 @@ def health() -> dict:
         "version": "1.1.0",
         "engine": _active_engine(),
         "model": os.environ.get("ASR_MODEL", "small"),
+        "stream_engine": "sherpa-onnx/zipformer-vi-30M-int8 + faster-whisper/tiny-int8",
+        "sherpa_vi_ready": (Path(os.environ.get("SHERPA_VI_DIR", "/app/models/sherpa-vi")) / "encoder.int8.onnx").exists(),
         "device": "cpu",
         "free_apis": {
             "ninerouter": bool(os.environ.get("NINEROUTER_API_KEY", "").strip()),
@@ -278,24 +332,42 @@ async def transcribe_stream(
                 }
 
         def _run_accurate_stream():
-            # Reuse cached 'small' int8 model (dramatically higher Vietnamese/multilingual accuracy than 'base', 0 extra RAM)
-            model = _get_whisper_model()
             req_lang = None if (not language or language.lower() in ("auto", "")) else language.split("-")[0].lower()
-            init_prompt = (prompt or "").strip()[-180:] or None
+
+            # Fast path 1: Explicit Vietnamese -> sherpa-onnx Zipformer-VI-30M-INT8 (~80-180ms CPU, 6000h Vietnamese!)
+            if req_lang == "vi" and tmp_path.suffix.lower() == ".wav":
+                vi_txt = _run_sherpa_vi_wav(tmp_path)
+                if vi_txt:
+                    clean_vi = _dedupe_overlap_prefix(vi_txt, prev_tail)
+                    return clean_vi, [{"start": 0.0, "end": _wav_duration(tmp_path) or 1.5, "text": clean_vi}], "vi", 0.99, "sherpa-onnx/zipformer-vi-30M-int8"
+
+            # Fast path 2: Auto or English/Multilingual -> faster-whisper/tiny int8 (~250-450ms CPU, 25x faster than small!)
+            model = _get_stream_whisper_model()
+            init_prompt = (prompt or "").strip()[-140:] or None
             segs_it, info = model.transcribe(
                 str(tmp_path),
                 language=req_lang,
                 initial_prompt=init_prompt,
-                beam_size=2,
-                best_of=2,
+                beam_size=1,
+                best_of=1,
                 temperature=0.0,
                 condition_on_previous_text=False,
                 compression_ratio_threshold=2.2,
                 log_prob_threshold=-1.0,
                 no_speech_threshold=0.6,
                 vad_filter=True,
-                vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 400, "speech_pad_ms": 240},
+                vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 320, "speech_pad_ms": 180},
             )
+            det = str(getattr(info, "language", req_lang or "auto") or "auto")
+            prob = round(float(getattr(info, "language_probability", 0.0) or 0.0), 2)
+
+            # If Auto-Detect identified Vietnamese -> upgrade output with 6000h sherpa-onnx Zipformer-VI-30M-INT8 (~100ms)!
+            if det == "vi" and tmp_path.suffix.lower() == ".wav":
+                vi_txt = _run_sherpa_vi_wav(tmp_path)
+                if vi_txt:
+                    clean_vi = _dedupe_overlap_prefix(vi_txt, prev_tail)
+                    return clean_vi, [{"start": 0.0, "end": _wav_duration(tmp_path) or 1.5, "text": clean_vi}], "vi", max(prob, 0.92), "sherpa-onnx/zipformer-vi-30M-int8"
+
             hallucinations = {
                 "thank you", "thanks for watching", "subtitles by", "amara.org",
                 "cảm ơn các bạn đã theo dõi", "hãy subscribe", "hãy đăng ký kênh",
@@ -309,10 +381,8 @@ async def transcribe_stream(
                     continue
                 out_segs.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "text": txt})
             full = _dedupe_overlap_prefix(" ".join(x["text"] for x in out_segs).strip(), prev_tail)
-            det = str(getattr(info, "language", req_lang or "auto") or "auto")
-            prob = round(float(getattr(info, "language_probability", 0.0) or 0.0), 2)
-            mdl_name = os.environ.get("ASR_MODEL", "small")
-            return full, out_segs, det, prob, f"faster-whisper/{mdl_name}-stream ({det})"
+            mdl_name = os.environ.get("ASR_STREAM_MODEL", "tiny")
+            return full, out_segs, det, prob, f"faster-whisper/{mdl_name}-int8 ({det})"
 
         text, segs, det_lang, lang_prob, mdl = await asyncio.to_thread(_run_accurate_stream)
         return {

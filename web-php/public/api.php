@@ -8,6 +8,7 @@ require_once __DIR__ . '/../src/AsrClient.php';
 require_once __DIR__ . '/../src/TopicRepository.php';
 require_once __DIR__ . '/../src/RecordingRepository.php';
 require_once __DIR__ . '/../src/ScheduleRepository.php';
+require_once __DIR__ . '/../src/GoogleAuthService.php';
 
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -321,11 +322,117 @@ try {
             }
             jsonOut(['ok' => true, 'data' => $tr['data']]);
 
+        case 'google_status':
+            $conn = GoogleAuthService::getConnection();
+            jsonOut([
+                'ok' => true,
+                'oauth_configured' => GoogleAuthService::isOAuthConfigured(),
+                'smtp_configured' => GoogleAuthService::isSmtpConfigured(),
+                'connected' => $conn !== null,
+                'user' => GoogleAuthService::publicUser($conn),
+            ]);
+
+        case 'google_auth_url':
+            if (!GoogleAuthService::isOAuthConfigured()) {
+                jsonOut(['ok' => false, 'error' => 'Chưa cấu hình GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET trong .env'], 400);
+            }
+            jsonOut(['ok' => true, 'url' => GoogleAuthService::buildAuthUrl()]);
+
+        case 'google_callback':
+            $code = trim((string)($_GET['code'] ?? ''));
+            if ($code === '') {
+                header('Location: /schedules?google_error=' . rawurlencode('Thiếu mã xác thực Google'));
+                exit;
+            }
+            $ex = GoogleAuthService::exchangeCode($code);
+            if (!empty($ex['ok'])) {
+                header('Location: /schedules?google=connected');
+            } else {
+                header('Location: /schedules?google_error=' . rawurlencode((string)($ex['error'] ?? 'OAuth failed')));
+            }
+            exit;
+
+        case 'google_connect_token':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $in = getInputData();
+            $tok = trim((string)($in['access_token'] ?? ''));
+            if ($tok !== '') {
+                $res = GoogleAuthService::connectWithAccessToken($tok);
+                if (!$res['ok']) jsonOut($res, 400);
+                jsonOut($res);
+            }
+            $email = trim((string)($in['email'] ?? ''));
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                jsonOut(['ok' => false, 'error' => 'Vui lòng nhập địa chỉ Gmail hợp lệ.'], 422);
+            }
+            $saved = GoogleAuthService::saveConnection([
+                'email' => $email,
+                'name' => trim((string)($in['name'] ?? '')) ?: explode('@', $email)[0],
+                'picture' => '',
+                'access_token' => '',
+                'refresh_token' => '',
+                'expires_at' => 0,
+                'auth_mode' => 'email_link',
+            ]);
+            jsonOut(['ok' => true, 'user' => GoogleAuthService::publicUser($saved)]);
+
+        case 'google_disconnect':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            GoogleAuthService::disconnect();
+            jsonOut(['ok' => true]);
+
+        case 'schedule_ics':
+            $id = (int)($_GET['id'] ?? 0);
+            $sc = ScheduleRepository::find($id);
+            if (!$sc) jsonOut(['ok' => false, 'error' => 'Không tìm thấy lịch hẹn #' . $id], 404);
+            header('Content-Type: text/calendar; charset=utf-8');
+            header('Content-Disposition: attachment; filename="s2t_schedule_' . $id . '.ics"');
+            echo GoogleAuthService::buildIcsContent($sc);
+            exit;
+
+        case 'schedule_send_email':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
+            }
+            requireWriteRole();
+            $id = (int)($_GET['id'] ?? 0);
+            $sc = ScheduleRepository::find($id);
+            if (!$sc) jsonOut(['ok' => false, 'error' => 'Không tìm thấy lịch hẹn #' . $id], 404);
+            $sync = GoogleAuthService::createCalendarEventAndEmail($sc);
+            ScheduleRepository::updateGoogleSync($id, (string)$sync['event_id'], (string)$sync['event_link'], (bool)$sync['email_sent']);
+            $to = trim((string)($sc['notify_email'] ?? ''));
+            $subj = '[S2T] Nhắc lịch họp: ' . (string)$sc['title'];
+            $body = 'Thời gian: ' . str_replace('T', ' ', (string)$sc['scheduled_at']) . ' | Nền tảng: ' . (string)$sc['platform'] . ' | Calendar: ' . (string)$sync['event_link'];
+            $gmailUrl = 'https://mail.google.com/mail/?' . http_build_query(['view' => 'cm', 'fs' => '1', 'to' => $to, 'su' => $subj, 'body' => $body]);
+            jsonOut([
+                'ok' => true,
+                'email_sent' => (bool)$sync['email_sent'],
+                'channel' => (string)$sync['channel'],
+                'message' => $sync['email_sent'] ? $sync['message'] : 'Chưa cấu hình OAuth/SMTP — đang mở Gmail soạn sẵn thư nhắc lịch cho bạn!',
+                'gmail_compose_url' => $gmailUrl,
+                'google_event_link' => (string)$sync['event_link'],
+            ]);
+
         case 'schedules':
             if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 requireWriteRole();
-                $item = ScheduleRepository::create(getInputData());
-                jsonOut(['ok' => true, 'data' => $item], 201);
+                $in = getInputData();
+                if (empty($in['notify_email'])) {
+                    $gConn = GoogleAuthService::getConnection();
+                    if ($gConn && !empty($gConn['email'])) {
+                        $in['notify_email'] = (string)$gConn['email'];
+                    }
+                }
+                $item = ScheduleRepository::create($in);
+                $sync = GoogleAuthService::createCalendarEventAndEmail($item);
+                $updated = ScheduleRepository::updateGoogleSync((int)$item['id'], (string)$sync['event_id'], (string)$sync['event_link'], (bool)$sync['email_sent']);
+                jsonOut(['ok' => true, 'data' => $updated ?: $item, 'google_sync' => $sync], 201);
             }
             jsonOut(['ok' => true, 'data' => ScheduleRepository::all()]);
 
