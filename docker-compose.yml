@@ -52,6 +52,12 @@ services:
       ASR_TIMEOUT_SECONDS: "120"
       PHP_CLI_SERVER_WORKERS: "8"
       APP_BASE_URL: http://127.0.0.1:8000
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
     volumes:
       - ./storage:/var/www/html/storage
     ports:

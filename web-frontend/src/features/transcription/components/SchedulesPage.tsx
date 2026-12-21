@@ -4,11 +4,16 @@ import {
   ArrowLeft,
   Bell,
   CalendarClock,
+  CalendarPlus,
   CheckCircle2,
+  Download,
   ExternalLink,
   Headphones,
+  LogOut,
+  Mail,
   Plus,
   Puzzle,
+  Send,
   Square,
   Trash2,
   Video,
@@ -26,6 +31,19 @@ interface ScheduleItem {
   duration_min: number;
   notes: string;
   status: string;
+  notify_email?: string;
+  remind_before_min?: number;
+  google_event_id?: string;
+  google_event_link?: string;
+  email_sent?: boolean;
+}
+
+interface GoogleUser {
+  email: string;
+  name: string;
+  picture: string;
+  auth_mode: string;
+  has_oauth_token: boolean;
 }
 
 export function SchedulesPage() {
@@ -41,6 +59,14 @@ export function SchedulesPage() {
   });
   const [durationMin, setDurationMin] = useState(30);
   const [notes, setNotes] = useState("");
+  const [notifyEmail, setNotifyEmail] = useState("");
+  const [remindBeforeMin, setRemindBeforeMin] = useState("15");
+  const [googleUser, setGoogleUser] = useState<GoogleUser | null>(null);
+  const [googleOauthReady, setGoogleOauthReady] = useState(false);
+  const [googleConnectOpen, setGoogleConnectOpen] = useState(false);
+  const [quickEmail, setQuickEmail] = useState("");
+  const [quickName, setQuickName] = useState("");
+  const [sendingEmailId, setSendingEmailId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Built-in Live Tab Audio Capture (Google Meet / Discord / Zoom without needing extension!)
@@ -69,11 +95,94 @@ export function SchedulesPage() {
     if (json.ok) setItems(json.data || []);
   };
 
+  const loadGoogleStatus = async () => {
+    try {
+      const res = await fetch("/api.php?action=google_status");
+      const json = await res.json();
+      if (json.ok) {
+        setGoogleOauthReady(Boolean(json.oauth_configured));
+        setGoogleUser(json.user || null);
+        if (json.user?.email) {
+          setNotifyEmail((prev) => prev || json.user.email);
+        }
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     loadSchedules();
+    loadGoogleStatus();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("google") === "connected") {
+      showToast("Đã đăng nhập Google thành công! Lịch hẹn mới sẽ tự động đồng bộ Google Calendar & gửi Email.");
+      window.history.replaceState({}, "", "/schedules");
+    } else if (params.get("google_error")) {
+      showToast("Lỗi đăng nhập Google: " + params.get("google_error"));
+      window.history.replaceState({}, "", "/schedules");
+    }
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, []);
+
+  const handleGoogleLoginClick = async () => {
+    if (googleOauthReady) {
+      const res = await fetch("/api.php?action=google_auth_url");
+      const json = await res.json();
+      if (json.ok && json.url) {
+        window.location.href = json.url;
+        return;
+      }
+    }
+    setGoogleConnectOpen(true);
+  };
+
+  const handleQuickGoogleConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickEmail.trim()) return;
+    const res = await fetch("/api.php?action=google_connect_token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+      body: JSON.stringify({ email: quickEmail.trim(), name: quickName.trim() || quickEmail.trim().split("@")[0] }),
+    });
+    const json = await res.json();
+    if (json.ok && json.user) {
+      setGoogleUser(json.user);
+      setNotifyEmail(json.user.email);
+      setGoogleConnectOpen(false);
+      showToast(`Đã liên kết tài khoản Google (${json.user.email}) cho nhắc lịch & Email!`);
+    } else {
+      showToast(json.error || "Không thể liên kết tài khoản Google.");
+    }
+  };
+
+  const handleGoogleDisconnect = async () => {
+    await fetch("/api.php?action=google_disconnect", { method: "POST", headers: { "X-User-Role": "editor" } });
+    setGoogleUser(null);
+    showToast("Đã đăng xuất tài khoản Google khỏi S2T.");
+  };
+
+  const handleSendScheduleEmail = async (id: number) => {
+    setSendingEmailId(id);
+    try {
+      const res = await fetch(`/api.php?action=schedule_send_email&id=${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (json.ok) {
+        showToast(json.message || "Đã xử lý gửi email nhắc lịch!");
+        loadSchedules();
+        if (!json.email_sent && json.gmail_compose_url) {
+          window.open(json.gmail_compose_url, "_blank", "noopener,noreferrer");
+        }
+      } else {
+        showToast(json.error || "Không thể gửi email nhắc lịch.");
+      }
+    } finally {
+      setSendingEmailId(null);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,12 +190,21 @@ export function SchedulesPage() {
     const res = await fetch("/api.php?action=schedules", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
-      body: JSON.stringify({ title, platform, meeting_url: meetingUrl, scheduled_at: scheduledAt, duration_min: durationMin, notes }),
+      body: JSON.stringify({
+        title,
+        platform,
+        meeting_url: meetingUrl,
+        scheduled_at: scheduledAt,
+        duration_min: durationMin,
+        notes,
+        notify_email: notifyEmail.trim(),
+        remind_before_min: Number(remindBeforeMin) || 15,
+      }),
     });
     const json = await res.json();
     if (json.ok) {
       setTitle(""); setMeetingUrl(""); setNotes("");
-      showToast("Đã đặt lịch hẹn họp & hẹn giờ nhắc nhở!");
+      showToast(json.google_sync?.message || "Đã đặt lịch hẹn họp & thiết lập nhắc qua Email!");
       loadSchedules();
     }
   };
@@ -261,10 +379,103 @@ export function SchedulesPage() {
             </button>
             <div>
               <h1 className="text-2xl font-extrabold s2t-gradient-text">Đặt lịch hẹn giờ &amp; Kết nối Google Meet / Discord</h1>
-              <p className="text-xs text-muted-foreground">Hẹn giờ ghi âm cuộc họp, đếm ngược tự động và thu âm trực tiếp từ tab trình duyệt hoặc Chrome/Edge Extension.</p>
+              <p className="text-xs text-muted-foreground">Đăng nhập Google để tự động đồng bộ Google Calendar, gửi thông báo nhắc lịch qua Email và thu âm trực tiếp từ tab trình duyệt.</p>
             </div>
           </div>
         </div>
+
+        {/* Google Login & Email Reminder Bar */}
+        <section data-testid="s2t-google-card" className="s2t-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 border border-cyan-500/30">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-white/95 flex items-center justify-center shadow-sm shrink-0">
+              <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+              </svg>
+            </div>
+            <div className="min-w-0">
+              {googleUser ? (
+                <>
+                  <div className="font-bold text-sm flex items-center gap-2 flex-wrap">
+                    <span>Đã kết nối Google: {googleUser.name}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/35">
+                      {googleUser.has_oauth_token ? "OAuth Calendar + Gmail" : "Gmail & Calendar Sync"}
+                    </span>
+                  </div>
+                  <div className="text-xs text-muted-foreground truncate">{googleUser.email} · Tự động điền email nhắc lịch &amp; đồng bộ Google Calendar</div>
+                </>
+              ) : (
+                <>
+                  <div className="font-bold text-sm">Đăng nhập Google để đồng bộ Calendar &amp; nhận Email nhắc lịch</div>
+                  <div className="text-xs text-muted-foreground">Liên kết Gmail của bạn để tự động tạo sự kiện Google Calendar, tải file .ICS và gửi thông báo trước giờ họp.</div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {googleUser ? (
+              <button
+                type="button"
+                data-testid="s2t-google-logout-btn"
+                onClick={handleGoogleDisconnect}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs font-bold cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Đăng xuất Google
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="s2t-google-login-btn"
+                onClick={handleGoogleLoginClick}
+                className="s2t-btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                <Mail className="h-3.5 w-3.5" /> Đăng nhập bằng Google
+              </button>
+            )}
+          </div>
+        </section>
+
+        {googleConnectOpen && (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setGoogleConnectOpen(false)}>
+            <form onSubmit={handleQuickGoogleConnect} className="w-full max-w-md rounded-2xl bg-card border border-cyan-500/40 p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+              <h2 className="text-base font-bold flex items-center gap-2"><Mail className="h-4 w-4 text-cyan-400" /> Kết nối tài khoản Google / Gmail</h2>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Nhập địa chỉ Gmail của bạn để tự động điền email nhận nhắc lịch, tạo sự kiện <strong>Google Calendar</strong> và gửi thư nhắc. *(Để bật OAuth 2.0 tự động 1-chạm, điền thêm <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> vào <code>.env</code>).*
+              </p>
+              <div className="space-y-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Địa chỉ Gmail *</label>
+                  <input
+                    type="email"
+                    required
+                    data-testid="s2t-google-email-input"
+                    value={quickEmail}
+                    onChange={(e) => setQuickEmail(e.target.value)}
+                    placeholder="tenban@gmail.com"
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Tên hiển thị</label>
+                  <input
+                    type="text"
+                    value={quickName}
+                    onChange={(e) => setQuickName(e.target.value)}
+                    placeholder="VD: Nguyễn Văn A"
+                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setGoogleConnectOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-border cursor-pointer">Đóng</button>
+                <button type="submit" data-testid="s2t-google-connect-submit" className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Xác nhận kết nối Google</button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Live Call Capture + Extension Box */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -384,6 +595,33 @@ export function SchedulesPage() {
               <label className="block text-xs font-semibold text-muted-foreground mb-1">Link phòng họp (tùy chọn)</label>
               <input type="url" value={meetingUrl} onChange={(e) => setMeetingUrl(e.target.value)} placeholder="https://meet.google.com/..." className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm" />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1">Email nhận thông báo nhắc lịch</label>
+                <input
+                  type="email"
+                  value={notifyEmail}
+                  onChange={(e) => setNotifyEmail(e.target.value)}
+                  placeholder="ban@gmail.com"
+                  className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1">Nhắc qua Email trước</label>
+                <S2TSelect
+                  value={remindBeforeMin}
+                  onChange={(v) => setRemindBeforeMin(v)}
+                  ariaLabel="Nhắc qua Email trước"
+                  className="w-full"
+                  options={[
+                    { value: "5", label: "Trước 5 phút" },
+                    { value: "15", label: "Trước 15 phút" },
+                    { value: "30", label: "Trước 30 phút" },
+                    { value: "60", label: "Trước 1 giờ" },
+                  ]}
+                />
+              </div>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-muted-foreground mb-1">Ghi chú chuẩn bị</label>
               <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Nội dung cần ghi âm..." className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm" />
@@ -409,11 +647,36 @@ export function SchedulesPage() {
                           {it.status === "completed" ? "Đã xong" : countdownLabel(it.scheduled_at)}
                         </span>
                       </div>
-                      <div className="text-xs text-muted-foreground">
-                        {it.scheduled_at.replace("T", " ")} · {it.duration_min} phút {it.notes ? `· ${it.notes}` : ""}
+                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>{it.scheduled_at.replace("T", " ")} · {it.duration_min} phút</span>
+                        {it.notify_email && (
+                          <span className="inline-flex items-center gap-1 text-cyan-400">
+                            <Mail className="h-3 w-3" /> {it.notify_email} (trước {it.remind_before_min || 15}p){it.email_sent ? " · Đã gửi" : ""}
+                          </span>
+                        )}
+                        {it.notes ? <span>· {it.notes}</span> : null}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {it.google_event_link && (
+                        <a href={it.google_event_link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold s2t-pill" title="Mở hoặc thêm vào Google Calendar">
+                          <CalendarPlus className="h-3.5 w-3.5" /> Google Calendar
+                        </a>
+                      )}
+                      {it.notify_email && (
+                        <button
+                          type="button"
+                          disabled={sendingEmailId === it.id}
+                          onClick={() => handleSendScheduleEmail(it.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 text-violet-300 cursor-pointer disabled:opacity-50"
+                          title="Gửi email nhắc lịch ngay"
+                        >
+                          <Send className="h-3.5 w-3.5" /> {sendingEmailId === it.id ? "Đang gửi..." : "Gửi Email"}
+                        </button>
+                      )}
+                      <a href={`/api.php?action=schedule_ics&id=${it.id}`} className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border border-cyan-500/30 hover:bg-accent" title="Tải file lịch .ICS có báo nhắc">
+                        <Download className="h-3.5 w-3.5" /> .ICS
+                      </a>
                       {it.meeting_url && (
                         <a href={it.meeting_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold s2t-pill">
                           <ExternalLink className="h-3.5 w-3.5" /> Mở phòng

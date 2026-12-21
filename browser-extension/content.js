@@ -36,7 +36,7 @@
   let directChunks = [];
 
   const D_SR = 16000;
-  const D_OVERLAP = Math.round(D_SR * 0.55);
+  const D_OVERLAP = Math.round(D_SR * 0.35);
 
   function makeChannelState(speakerKind) {
     return {
@@ -248,8 +248,8 @@
     "div",
     "padding:8px 14px;background:#050914;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;font-size:11px;"
   );
-  const footerLeft = el("span", "color:#94a3b8;", "In từng chữ kiểu YouTube · Tự ghép câu");
-  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.1");
+  const footerLeft = el("span", "color:#94a3b8;", "Zipformer-VI ~150ms · In từng chữ · Tự ghép câu");
+  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.2");
   footer.append(footerLeft, footerRight);
 
   panel.append(hdr, bar, statusStrip, streamsWrap, liveBox, footer);
@@ -599,8 +599,9 @@
 
     ch.inFlight = true;
     const wavB64 = dEncodeWavB64(combined);
+    const sendLang = activeLang === "auto" && detectedLang ? detectedLang : activeLang;
     chrome.runtime.sendMessage(
-      { type: "S2T_LIVE_CHUNK", server: s2tServer, wavB64, language: activeLang, prompt: ch.prompt, prev_tail: ch.prevTail },
+      { type: "S2T_LIVE_CHUNK", server: s2tServer, wavB64, language: sendLang, prompt: ch.prompt, prev_tail: ch.prevTail },
       (json) => {
         ch.inFlight = false;
         const txt = String(json?.text || "").trim();
@@ -658,9 +659,9 @@
         ch.samples -= drop.length;
       }
       const dur = ch.samples / D_SR;
-      // Trigger word-by-word interim update every ~1.2s of new speech, or commit on pause (>=0.5s) / 5.5s
-      const shouldUpdate = ch.newSamplesSinceFlush >= D_SR * 1.2 && ch.speechSamples >= D_SR * 0.16;
-      const shouldCommit = (dur >= 1.5 && ch.silenceBlocks >= 6 && ch.speechSamples > 0) || dur >= 5.5;
+      // Trigger ultra-fast word-by-word interim update every ~0.9s of new speech, or commit on pause (>=0.5s) / 5.0s
+      const shouldUpdate = ch.newSamplesSinceFlush >= D_SR * 0.9 && ch.speechSamples >= D_SR * 0.14;
+      const shouldCommit = (dur >= 1.4 && ch.silenceBlocks >= 6 && ch.speechSamples > 0) || dur >= 5.0;
       if (!ch.inFlight && (shouldCommit || shouldUpdate)) {
         flushChannel(ch, shouldCommit);
       }
@@ -806,7 +807,8 @@
 
   langToggle.addEventListener("click", () => {
     activeLang = activeLang === "auto" ? "vi" : activeLang === "vi" ? "en" : "auto";
-    langToggle.textContent = activeLang === "auto" && detectedLang ? `AUTO · ${detectedLang.toUpperCase()}` : activeLang.toUpperCase();
+    if (activeLang === "auto") detectedLang = "";
+    langToggle.textContent = activeLang.toUpperCase();
     chrome.runtime.sendMessage({ type: "S2T_SET_LIVE_LANG", lang: activeLang }, () => {});
   });
 
