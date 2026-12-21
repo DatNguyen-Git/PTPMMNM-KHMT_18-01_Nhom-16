@@ -499,8 +499,10 @@ try {
                 jsonOut(['ok' => false, 'error' => 'Missing audio chunk'], 422);
             }
             $orig = basename((string)($file['name'] ?? 'chunk.webm'));
-            $lang = trim((string)($_POST['language'] ?? 'vi')) ?: 'vi';
-            $asr = AsrClient::transcribeStream((string)$file['tmp_name'], $orig, $lang);
+            $lang = trim((string)($_POST['language'] ?? 'auto')) ?: 'auto';
+            $prompt = trim((string)($_POST['prompt'] ?? ''));
+            $prevTail = trim((string)($_POST['prev_tail'] ?? ''));
+            $asr = AsrClient::transcribeStream((string)$file['tmp_name'], $orig, $lang, $prompt, $prevTail);
             if (!$asr['ok']) {
                 jsonOut(['ok' => false, 'error' => (string)($asr['error'] ?? 'ASR chunk failed')], 502);
             }
@@ -509,6 +511,8 @@ try {
                 'text' => (string)($asr['text'] ?? ''),
                 'segments' => (array)($asr['segments'] ?? []),
                 'model' => (string)($asr['model'] ?? ''),
+                'detected_language' => (string)($asr['detected_language'] ?? ''),
+                'language_probability' => (float)($asr['language_probability'] ?? 0.0),
                 'latency_ms' => (int)($asr['latency_ms'] ?? 0),
             ]);
 

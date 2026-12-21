@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "S2T — Ghi âm, Bắt nguồn m3u8/Audio & Transcript Realtime",
-  "version": "6.7.0",
+  "version": "6.8.0",
   "description": "Thu âm trực tiếp tab (YouTube, Google Meet, Discord, Zoom) không cần mic qua Offscreen 16kHz PCM độ trễ thấp, hiện cửa sổ Transcript nổi chuẩn S2T và lưu thẳng vào database.",
   "permissions": [
     "tabCapture",

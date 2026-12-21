@@ -25,8 +25,13 @@ final class AsrClient
         return self::sendWithStreams($url, $timeout, $filePath, $originalFilename, $recordingId, $simulateError, $denoise);
     }
 
-    public static function transcribeStream(string $filePath, string $originalFilename, string $language = 'vi'): array
-    {
+    public static function transcribeStream(
+        string $filePath,
+        string $originalFilename,
+        string $language = 'auto',
+        string $prompt = '',
+        string $prevTail = ''
+    ): array {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/transcribe-stream';
         if (!is_file($filePath)) {
             return ['ok' => false, 'error' => 'Missing audio chunk'];
@@ -35,11 +40,13 @@ final class AsrClient
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => [
-                'language' => $language,
+                'language' => $language ?: 'auto',
+                'prompt' => $prompt,
+                'prev_tail' => $prevTail,
                 'file' => new CURLFile($filePath, 'application/octet-stream', $originalFilename),
             ],
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 20,
+            CURLOPT_TIMEOUT => 25,
             CURLOPT_CONNECTTIMEOUT => 5,
         ]);
         $raw = curl_exec($ch);
@@ -51,6 +58,8 @@ final class AsrClient
                 'ok' => true,
                 'text' => (string)($json['text'] ?? ''),
                 'segments' => is_array($json['segments'] ?? null) ? $json['segments'] : [],
+                'detected_language' => (string)($json['detected_language'] ?? ''),
+                'language_probability' => (float)($json['language_probability'] ?? 0.0),
                 'model' => (string)($json['model'] ?? ''),
                 'latency_ms' => (int)($json['latency_ms'] ?? 0),
             ];

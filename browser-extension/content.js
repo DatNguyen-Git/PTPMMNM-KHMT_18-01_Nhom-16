@@ -16,7 +16,8 @@
   let s2tServer = "http://127.0.0.1:8000";
   let liveLines = [];
   let isTabRecording = false;
-  let activeLang = "vi";
+  let activeLang = "auto";
+  let detectedLang = "";
   let mediaExpanded = false;
   let lastYtCap = "";
   let startedAt = Date.now();
@@ -100,10 +101,10 @@
   const langToggle = el(
     "button",
     "background:#111827;color:#38bdf8;border:1px solid rgba(34,211,238,.35);border-radius:8px;padding:4px 9px;font-size:11px;font-weight:800;cursor:pointer;",
-    "VI"
+    "AUTO"
   );
   langToggle.type = "button";
-  langToggle.title = "Chuyển ngôn ngữ nhận dạng (VI / EN)";
+  langToggle.title = "Chuyển ngôn ngữ nhận dạng (AUTO / VI / EN)";
 
   const recBtn = el(
     "button",
@@ -150,8 +151,8 @@
     "div",
     "padding:8px 14px;background:#050914;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;font-size:11px;"
   );
-  const footerLeft = el("span", "color:#94a3b8;", "Tự cuộn theo giọng nói · 16kHz độ trễ thấp");
-  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v6.7");
+  const footerLeft = el("span", "color:#94a3b8;", "Auto ngôn ngữ · Sliding Window · Tự cuộn");
+  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v6.8");
   footer.append(footerLeft, footerRight);
 
   panel.append(hdr, bar, streamsWrap, liveBox, footer);
@@ -308,8 +309,9 @@
   });
 
   langToggle.addEventListener("click", () => {
-    activeLang = activeLang === "vi" ? "en" : "vi";
-    langToggle.textContent = activeLang.toUpperCase();
+    activeLang = activeLang === "auto" ? "vi" : activeLang === "vi" ? "en" : "auto";
+    langToggle.textContent = activeLang === "auto" && detectedLang ? `AUTO · ${detectedLang.toUpperCase()}` : activeLang.toUpperCase();
+    chrome.runtime.sendMessage({ type: "S2T_SET_LIVE_LANG", lang: activeLang }, () => {});
   });
 
   mediaBtn.addEventListener("click", () => {
@@ -386,6 +388,10 @@
         fab.style.display = "inline-flex";
         panel.style.display = "block";
         liveLines.push(line);
+        if (line.detected_language) {
+          detectedLang = String(line.detected_language);
+          if (activeLang === "auto") langToggle.textContent = `AUTO · ${detectedLang.toUpperCase()}`;
+        }
         statusLbl.textContent = line.latency_ms ? `${line.latency_ms}ms · ${liveLines.length} dòng` : `${liveLines.length} dòng`;
         renderLiveLines();
       }

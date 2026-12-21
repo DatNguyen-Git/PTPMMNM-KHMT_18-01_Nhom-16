@@ -47,7 +47,7 @@ async function ensureContentScript(tabId) {
 
 async function startTabLive(tabId, opts = {}) {
   const server = String(opts.server || "http://127.0.0.1:8000").replace(/\/$/, "");
-  const lang = String(opts.lang || "vi");
+  const lang = String(opts.lang || "auto");
   const title = String(opts.title || "Phiên S2T Realtime");
   const platform = String(opts.platform || "Tab Audio");
 
@@ -133,6 +133,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     startTabLive(tid, msg)
       .then((r) => sendResponse(r))
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+  }
+  if (msg?.type === "S2T_SET_LIVE_LANG") {
+    chrome.runtime.sendMessage({ target: "offscreen", type: "S2T_OFFSCREEN_SET_LANG", lang: msg.lang || "auto" }).catch(() => {});
+    sendResponse({ ok: true });
     return true;
   }
   if (msg?.type === "S2T_STOP_TAB_LIVE") {
