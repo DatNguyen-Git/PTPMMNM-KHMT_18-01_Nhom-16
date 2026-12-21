@@ -90,7 +90,8 @@ export function AudioDetailView() {
   const [rec, setRec] = useState<RecordingDetail | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"sync" | "edit">("sync");
+  const [tab, setTab] = useState<"sync" | "summary" | "edit">("sync");
+  const [analyzing, setAnalyzing] = useState(false);
   const [wordQuery, setWordQuery] = useState("");
   const [editText, setEditText] = useState("");
   const [editTitle, setEditTitle] = useState("");
@@ -131,7 +132,12 @@ export function AudioDetailView() {
   const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
-      const prov = saved.provider && saved.provider !== "local" ? saved.provider : "9router";
+      const hasCustomKey = (saved.provider === "gemini" || saved.provider === "groq") && Boolean((saved.api_key || "").trim());
+      const prov = saved.v >= 65 && saved.provider && saved.provider !== "local"
+        ? saved.provider
+        : hasCustomKey
+        ? saved.provider
+        : "9router";
       return {
         provider: prov,
         api_key: saved.api_key || "",
@@ -493,7 +499,7 @@ export function AudioDetailView() {
       return;
     }
     setAiCfg(next);
-    localStorage.setItem("s2t_ai_cfg", JSON.stringify(next));
+    localStorage.setItem("s2t_ai_cfg", JSON.stringify({ ...next, v: 65 }));
     setAiModalOpen(false);
     const act = pendingAiAction;
     setPendingAiAction(null);
@@ -539,12 +545,27 @@ export function AudioDetailView() {
   };
 
   const handleAnalyze = async (cfgOverride?: typeof aiCfg) => {
-    if (!rec) return;
-    showToast("Đang chạy AI tóm tắt & gắn Smart Tags...");
-    const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-User-Role": "editor" }, body: JSON.stringify(cfgOverride || aiCfg) });
-    if ((await res.json()).ok) {
-      showToast("Đã cập nhật Tóm tắt AI!");
-      loadAll();
+    if (!rec || analyzing) return;
+    setAnalyzing(true);
+    setTab("summary");
+    showToast("Đang chạy Phân tích & Tóm tắt AI (9Router j)...");
+    try {
+      const res = await fetch(`/api.php?action=analyze&id=${rec.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+        body: JSON.stringify(cfgOverride || aiCfg),
+      });
+      const json = await res.json();
+      if (res.ok && json.ok && json.data) {
+        setRec(json.data);
+        showToast(`Đã cập nhật Phân tích & Tóm tắt AI (${json.data.ai_provider || "9router/j"})!`);
+      } else {
+        showToast(json.error || "Phân tích & Tóm tắt AI thất bại, vui lòng thử lại!");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi gọi Phân tích & Tóm tắt AI!");
+    } finally {
+      setAnalyzing(false);
     }
   };
 
@@ -805,7 +826,7 @@ export function AudioDetailView() {
 
         {/* Split-Screen 2-Column Studio Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div data-testid="s2t-media-col" className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
+          <div data-testid="s2t-media-col" className="lg:col-span-5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-5.5rem)] lg:overflow-y-auto lg:pr-1 space-y-4">
             {/* Sticky Pro Audio Waveform Player */}
         <section className="s2t-card rounded-2xl p-4 space-y-3">
           {rec.media_type === "youtube" && rec.youtube_id && (
@@ -1011,18 +1032,21 @@ export function AudioDetailView() {
             <aside className="space-y-4">
             {/* AI Summary */}
             <div className="s2t-card rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-sm flex items-center gap-1.5"><Sparkles className="h-4 w-4" /> Tóm tắt AI</h3>
-                <span className="text-[11px] font-mono text-muted-foreground">{rec.ai_provider || "offline-vi"}</span>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-bold text-sm flex items-center gap-1.5"><Sparkles className="h-4 w-4 text-cyan-400" /> Tóm tắt AI</h3>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">{rec.ai_provider || "9router/j"}</span>
+                  <button type="button" onClick={() => setTab("summary")} className="text-[11px] font-semibold text-cyan-400 hover:underline cursor-pointer">Xem đầy đủ</button>
+                </div>
               </div>
-              <p className="text-xs leading-relaxed text-foreground/90">{rec.ai_summary || "Chưa có tóm tắt AI."}</p>
+              <p className="text-xs leading-relaxed text-foreground/90 whitespace-pre-line line-clamp-5">{rec.ai_summary || "Chưa có tóm tắt AI. Bấm nút bên dưới để phân tích bằng 9Router (j)."}</p>
               <div className="flex flex-wrap gap-1.5">
                 {(rec.ai_tags || []).map((tg) => (
                   <span key={tg} className="px-2 py-0.5 rounded-full text-[11px] font-semibold s2t-pill">#{tg}</span>
                 ))}
               </div>
-              <button type="button" onClick={() => requestAiAction({ type: "summarize" })} className="w-full py-1.5 rounded-xl text-xs font-semibold s2t-pill cursor-pointer">
-                ↻ Phân tích &amp; Tóm tắt AI lại
+              <button type="button" disabled={analyzing} onClick={() => requestAiAction({ type: "summarize" })} className="w-full py-1.5 rounded-xl text-xs font-semibold s2t-pill cursor-pointer disabled:opacity-60">
+                {analyzing ? "Đang phân tích & tóm tắt AI..." : "↻ Phân tích & Tóm tắt AI lại"}
               </button>
             </div>
 
@@ -1101,6 +1125,14 @@ export function AudioDetailView() {
                   </button>
                   <button
                     type="button"
+                    data-testid="s2t-tab-summary"
+                    onClick={() => setTab("summary")}
+                    className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${tab === "summary" ? "s2t-pill-active" : "s2t-pill"}`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Phân tích &amp; Tóm tắt AI
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setTab("edit")}
                     className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${tab === "edit" ? "s2t-pill-active" : "s2t-pill"}`}
                   >
@@ -1121,7 +1153,88 @@ export function AudioDetailView() {
                 </div>
               </div>
 
-              {tab === "sync" ? (
+              {tab === "summary" ? (
+                <div data-testid="s2t-ai-summary-panel" className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border/70">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-cyan-400" />
+                      <h3 className="text-sm font-bold">Báo cáo Phân tích &amp; Tóm tắt AI</h3>
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                        {rec.ai_provider || "9router/j"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!rec.ai_summary}
+                        onClick={() => { navigator.clipboard.writeText(rec.ai_summary || ""); showToast("Đã sao chép bản tóm tắt AI!"); }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-cyan-500/30 hover:bg-accent text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> Sao chép
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="s2t-run-analyze-btn"
+                        disabled={analyzing}
+                        onClick={() => requestAiAction({ type: "summarize" })}
+                        className="s2t-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {analyzing ? "Đang phân tích (9Router j)..." : "Phân tích & Tóm tắt AI"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {analyzing ? (
+                    <div className="p-6 rounded-xl border border-cyan-500/30 bg-cyan-500/5 text-center space-y-2">
+                      <div className="text-sm font-bold text-cyan-400">Đang tổng hợp ý chính &amp; hành động bằng 9Router (j)...</div>
+                      <p className="text-xs text-muted-foreground">Thường mất 3–10 giây tùy độ dài bản ghi.</p>
+                    </div>
+                  ) : rec.ai_summary ? (
+                    <div className="space-y-4">
+                      {rec.ai_summary.split(/\n(?=(?:Ý chính nổi bật:|Ghi nhớ & Hành động:))/g).map((block, bIdx) => {
+                        const lines = block.trim().split("\n").filter(Boolean);
+                        const first = lines[0] || "";
+                        const isSection = first.endsWith(":");
+                        const heading = isSection ? first.slice(0, -1) : "Tổng quan nội dung";
+                        const bodyLines = isSection ? lines.slice(1) : lines;
+                        const bullets = bodyLines.filter((l) => l.trim().startsWith("- "));
+                        return (
+                          <div key={bIdx} className="p-4 rounded-xl border border-cyan-500/25 bg-background/70 space-y-2">
+                            <div className="text-xs font-bold uppercase tracking-wider text-cyan-400">{heading}</div>
+                            {bullets.length > 0 ? (
+                              <ul className="space-y-1.5 text-sm leading-relaxed text-foreground/95 list-disc pl-5">
+                                {bullets.map((b, i) => <li key={i}>{b.replace(/^\s*-\s*/, "")}</li>)}
+                              </ul>
+                            ) : (
+                              <p className="text-sm leading-relaxed text-foreground/95 whitespace-pre-line">{bodyLines.join("\n")}</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {(rec.ai_tags || []).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <span className="text-xs font-semibold text-muted-foreground">Thẻ thông minh:</span>
+                          {(rec.ai_tags || []).map((tg) => (
+                            <span key={tg} className="px-2.5 py-1 rounded-full text-xs font-semibold s2t-pill">#{tg}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-6 rounded-xl border border-dashed border-cyan-500/35 text-center space-y-3">
+                      <p className="text-sm text-muted-foreground">Bản ghi này chưa có báo cáo Phân tích &amp; Tóm tắt AI.</p>
+                      <button
+                        type="button"
+                        onClick={() => requestAiAction({ type: "summarize" })}
+                        className="s2t-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> Chạy Phân tích &amp; Tóm tắt AI ngay
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : tab === "sync" ? (
                 <>
                   {/* Luna-Simultaneous Multi-Language Bar + TTS + Glossary */}
                   <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-background/70 border border-border/70">
