@@ -327,6 +327,7 @@ try {
             jsonOut([
                 'ok' => true,
                 'oauth_configured' => GoogleAuthService::isOAuthConfigured(),
+                'client_id' => GoogleAuthService::clientId(),
                 'smtp_configured' => GoogleAuthService::isSmtpConfigured(),
                 'connected' => $conn !== null,
                 'user' => GoogleAuthService::publicUser($conn),
