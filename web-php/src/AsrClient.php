@@ -29,7 +29,7 @@ final class AsrClient
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/analyze';
         $payload = array_merge(['text' => $text, 'topics' => array_values($topicNames)], $aiCfg);
-        return self::postJson($url, $payload, 25);
+        return self::postJson($url, $payload, 60);
     }
 
     public static function enhance(string $filePath, string $originalFilename): array
@@ -99,7 +99,7 @@ final class AsrClient
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/translate';
         $payload = array_merge(['text' => $text, 'segments' => $segments, 'target_lang' => $targetLang], $aiCfg);
-        return self::postJson($url, $payload, 30);
+        return self::postJson($url, $payload, 60);
     }
 
     public static function translateMulti(string $text, array $segments, array $targetLangs, array $glossary = [], array $aiCfg = []): array
@@ -111,7 +111,7 @@ final class AsrClient
             'target_langs' => array_values($targetLangs),
             'glossary' => array_values($glossary),
         ], $aiCfg);
-        return self::postJson($url, $payload, 45);
+        return self::postJson($url, $payload, 90);
     }
 
     public static function semanticRank(string $query, array $documents): array
@@ -124,13 +124,13 @@ final class AsrClient
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/chat-search';
         $payload = array_merge(['query' => $query, 'items' => array_values($items)], $aiCfg);
-        return self::postJson($url, $payload, 20);
+        return self::postJson($url, $payload, 50);
     }
 
     public static function classifyBatch(array $items): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/classify-batch';
-        return self::postJson($url, ['items' => array_values($items)], 20);
+        return self::postJson($url, ['items' => array_values($items)], 60);
     }
 
     private static function postJson(string $url, array $payload, int $timeout): array

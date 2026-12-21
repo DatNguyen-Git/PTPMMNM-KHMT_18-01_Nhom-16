@@ -131,7 +131,7 @@ export function AudioDetailView() {
   const [aiCfg, setAiCfg] = useState<{ provider: string; api_key: string; ollama_url: string; ollama_model: string }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("s2t_ai_cfg") || "{}");
-      const prov = saved.provider && saved.provider !== "local" ? saved.provider : "gemini";
+      const prov = saved.provider && saved.provider !== "local" ? saved.provider : "9router";
       return {
         provider: prov,
         api_key: saved.api_key || "",
@@ -139,7 +139,7 @@ export function AudioDetailView() {
         ollama_model: saved.ollama_model || "qwen2.5:1.5b",
       };
     } catch {
-      return { provider: "gemini", api_key: "", ollama_url: "http://127.0.0.1:11434", ollama_model: "qwen2.5:1.5b" };
+      return { provider: "9router", api_key: "", ollama_url: "http://127.0.0.1:11434", ollama_model: "qwen2.5:1.5b" };
     }
   });
   const [peaks, setPeaks] = useState<number[]>([]);
@@ -473,13 +473,23 @@ export function AudioDetailView() {
   };
 
   const requestAiAction = (act: { type: 'translate'; target: 'en' | 'vi' } | { type: 'translate_multi'; targets: string[] } | { type: 'summarize' }) => {
+    if (aiCfg.provider === "9router") {
+      if (act.type === "translate") {
+        handleTranslate(act.target, aiCfg);
+      } else if (act.type === "translate_multi") {
+        handleTranslateMulti(act.targets, aiCfg);
+      } else if (act.type === "summarize") {
+        handleAnalyze(aiCfg);
+      }
+      return;
+    }
     setPendingAiAction(act);
     setAiModalOpen(true);
   };
 
   const saveAiCfg = (next: typeof aiCfg) => {
     if ((next.provider === "gemini" || next.provider === "groq") && !next.api_key.trim()) {
-      showToast("Vui lòng nhập API Key hoặc chuyển sang Model Local / Miễn phí!");
+      showToast("Vui lòng nhập API Key hoặc chuyển sang 9Router (j)!");
       return;
     }
     setAiCfg(next);
@@ -494,7 +504,7 @@ export function AudioDetailView() {
     } else if (act?.type === "summarize") {
       handleAnalyze(next);
     } else {
-      showToast(`Đã chọn AI: ${next.provider === "local" ? "Model Local / Miễn phí sẵn có" : next.provider.toUpperCase()}`);
+      showToast(`Đã chọn AI: ${next.provider === "9router" ? "9Router (model j)" : next.provider.toUpperCase()}`);
     }
   };
 
@@ -1307,10 +1317,11 @@ export function AudioDetailView() {
               <button type="button" onClick={() => setAiModalOpen(false)} className="p-1 rounded-lg hover:bg-accent cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Chọn nhà cung cấp AI (<strong>Google Gemini Free API</strong>, <strong>Groq Free</strong> hoặc <strong>Ollama Local</strong>) và nhập API Key / địa chỉ máy chủ (chỉ lưu trong trình duyệt).
+              Mặc định dùng <strong>9Router (model j)</strong> tự động sẵn dùng, hoặc chuyển sang <strong>Google Gemini</strong>, <strong>Groq</strong>, <strong>Ollama Local</strong>.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
+                { id: "9router", label: "9Router (model j — Mặc định)" },
                 { id: "gemini", label: "Google Gemini Free API" },
                 { id: "groq", label: "Groq Free (Llama 3.3 70B)" },
                 { id: "ollama", label: "Ollama Local (Qwen2.5 / Gemma3)" },

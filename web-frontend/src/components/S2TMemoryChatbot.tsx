@@ -97,7 +97,7 @@ export function S2TMemoryChatbot() {
               <div>
                 <div className="font-bold text-sm leading-tight">Trợ lý Trí nhớ S2T</div>
                 <div className="text-[11px] opacity-90 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3" /> Chỉ trả lời nội dung trong kho S2T
+                  <ShieldCheck className="w-3 h-3" /> 9Router (j) · Chỉ trả lời trong kho S2T
                 </div>
               </div>
             </div>
