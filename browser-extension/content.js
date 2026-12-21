@@ -16,27 +16,44 @@
   let s2tServer = "http://127.0.0.1:8000";
   let liveLines = [];
   let isTabRecording = false;
-  let directMode = false; // true when capturing directly via video.captureStream() or getDisplayMedia() inside content.js
-  let directCtx = null;
-  let directProc = null;
-  let directStream = null;
-  let directRec = null;
-  let directChunks = [];
-  let dPcmBufs = [];
-  let dPcmSamples = 0;
-  let dOverlapTail = new Float32Array(0);
-  let dSpeechSamples = 0;
-  let dSilenceBlocks = 0;
-  let dChunkStartAt = 0;
-  let dInFlight = false;
-  let dPrompt = "";
-  let dPrevTail = "";
+  let directMode = false;
+  let dualMicEnabled = false;
+  let liveTransTarget = ""; // "" | "vi" | "en"
   let activeLang = "auto";
   let detectedLang = "";
   let mediaExpanded = false;
   let lastYtCap = "";
   let startedAt = Date.now();
   let lastStreamsKey = "";
+
+  // Direct Tab + Optional Dual-Stream Mic (Hyprnote / Meetily architecture)
+  let directCtx = null;
+  let tabProc = null;
+  let micProc = null;
+  let directStream = null;
+  let micStream = null;
+  let directRec = null;
+  let directChunks = [];
+
+  const D_SR = 16000;
+  const D_OVERLAP = Math.round(D_SR * 0.55);
+
+  function makeChannelState(speakerKind) {
+    return {
+      kind: speakerKind, // "tab" | "mic"
+      bufs: [],
+      samples: 0,
+      overlap: new Float32Array(0),
+      speechSamples: 0,
+      silenceBlocks: 0,
+      chunkStartAt: Date.now(),
+      inFlight: false,
+      prompt: "",
+      prevTail: "",
+    };
+  }
+  let tabCh = makeChannelState("tab");
+  let micCh = makeChannelState("mic");
 
   try {
     chrome.storage?.local?.get(["s2tServer"], (d) => {
@@ -56,20 +73,56 @@
     return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   }
 
-  // Root container (Zero innerHTML — 100% Trusted Types CSP safe on YouTube & Discord!)
+  // Vexa / Tactiq-style Active Speaker Name Detector across Google Meet, Discord, Zoom, Teams & YouTube
+  function detectActiveSpeakerName() {
+    const h = location.hostname;
+    try {
+      if (h.includes("meet.google.com")) {
+        const speaking = document.querySelector('[data-is-speaking="true"] [data-self-name], [class*="speaking"] [data-self-name]');
+        if (speaking?.textContent?.trim()) return speaking.textContent.trim().slice(0, 28);
+        const names = Array.from(document.querySelectorAll('[data-self-name], .zWGUib, .cS7aqe')).map((n) => (n.textContent || "").trim()).filter(Boolean);
+        if (names.length > 0) return names[0].slice(0, 28);
+        return "Google Meet";
+      }
+      if (h.includes("discord.com")) {
+        const spk = document.querySelector('[class*="avatarSpeaking"]');
+        const tile = spk?.closest('[class*="voiceUser"], [class*="tile"], [class*="participant"]');
+        const nm = tile?.querySelector('[class*="username"], [class*="name"], [data-dnd-name]')?.textContent?.trim();
+        if (nm) return nm.slice(0, 28);
+        return "Discord";
+      }
+      if (h.includes("zoom.us")) {
+        const nm = document.querySelector('.active-speaker-name, .video-avatar__avatar-name')?.textContent?.trim();
+        if (nm) return nm.slice(0, 28);
+        return "Zoom";
+      }
+      if (h.includes("teams.microsoft.com")) {
+        const nm = document.querySelector('[data-tid="participant-name"]')?.textContent?.trim();
+        if (nm) return nm.slice(0, 28);
+        return "Teams";
+      }
+      if (h.includes("youtube.com")) {
+        const ch = document.querySelector('#owner #channel-name a, ytd-video-owner-renderer ytd-channel-name a')?.textContent?.trim();
+        if (ch) return ch.slice(0, 28);
+        return "YouTube";
+      }
+    } catch {}
+    return "Đối phương";
+  }
+
+  // Root container (Zero innerHTML — 100% Trusted Types CSP safe!)
   const host = el(
     "div",
     "position:fixed;bottom:22px;right:22px;z-index:2147483647;font-family:Inter,system-ui,-apple-system,sans-serif;"
   );
   host.id = "s2t-floating-root";
 
-  // Floating Action Pill Button
   const fab = el(
     "button",
     "display:none;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;border:1px solid rgba(34,211,238,.45);cursor:pointer;color:#fff;font-weight:800;font-size:13px;background:linear-gradient(90deg,#06B6D4,#3B82F6,#8B5CF6);box-shadow:0 10px 28px rgba(6,182,212,.45);"
   );
   fab.type = "button";
-  fab.title = "S2T — Cửa sổ nổi Realtime & Chuyển tiếp m3u8/Audio";
+  fab.title = "S2T v7.0 — Cửa sổ nổi Realtime, Dual-Stream & Bắt m3u8/Audio";
 
   const logoImg = el("img", "width:20px;height:20px;border-radius:50%;background:#fff;padding:1px;");
   logoImg.src = chrome.runtime.getURL("s2t-logo.png");
@@ -79,10 +132,10 @@
   badgeEl.id = "s2t-media-badge";
   fab.append(logoImg, fabLabel, badgeEl);
 
-  // S2T v6.7 Floating Panel (matches S2T Document PiP dark-glass card UI)
+  // S2T v7.0 Floating Panel (exact S2T Document PiP dark-glass card UI)
   const panel = el(
     "div",
-    "display:none;width:440px;max-width:94vw;border-radius:16px;overflow:hidden;background:#070b14;color:#f8fafc;border:1px solid rgba(34,211,238,.36);box-shadow:0 24px 60px rgba(0,0,0,.78);margin-bottom:10px;"
+    "display:none;width:460px;max-width:95vw;border-radius:16px;overflow:hidden;background:#070b14;color:#f8fafc;border:1px solid rgba(34,211,238,.36);box-shadow:0 24px 60px rgba(0,0,0,.78);margin-bottom:10px;"
   );
 
   // Gradient Header (draggable)
@@ -107,47 +160,70 @@
   closeBtn.type = "button";
   hdr.append(hdrLeft, closeBtn);
 
-  // Compact Studio Sub-bar (No raw <select>, no emojis)
+  // Studio Sub-bar: AUTO | Thu âm Tab | + Mic (Bạn) | Dịch | Media (N) | Mở S2T
   const bar = el(
     "div",
-    "padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:6px;background:#0b1120;border-bottom:1px solid #1e293b;"
+    "padding:8px 12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;background:#0b1120;border-bottom:1px solid #1e293b;"
   );
-  const leftControls = el("div", "display:flex;align-items:center;gap:6px;");
+  const leftControls = el("div", "display:flex;flex-wrap:wrap;align-items:center;gap:6px;");
   const langToggle = el(
     "button",
-    "background:#111827;color:#38bdf8;border:1px solid rgba(34,211,238,.35);border-radius:8px;padding:4px 9px;font-size:11px;font-weight:800;cursor:pointer;",
+    "background:#111827;color:#38bdf8;border:1px solid rgba(34,211,238,.35);border-radius:8px;padding:4px 8px;font-size:11px;font-weight:800;cursor:pointer;",
     "AUTO"
   );
   langToggle.type = "button";
-  langToggle.title = "Chuyển ngôn ngữ nhận dạng (AUTO / VI / EN)";
+  langToggle.title = "Ngôn ngữ nhận dạng (AUTO / VI / EN)";
 
   const recBtn = el(
     "button",
-    "background:#06B6D4;color:#020617;border:none;border-radius:8px;padding:5px 11px;font-weight:800;font-size:11px;cursor:pointer;",
+    "background:#06B6D4;color:#020617;border:none;border-radius:8px;padding:5px 10px;font-weight:800;font-size:11px;cursor:pointer;",
     "Thu âm Tab"
   );
   recBtn.type = "button";
 
-  const statusLbl = el("span", "font-size:11px;color:#94a3b8;max-width:155px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;", "Sẵn sàng");
-  leftControls.append(langToggle, recBtn, statusLbl);
+  const micToggle = el(
+    "button",
+    "background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;",
+    "+ Mic (Bạn)"
+  );
+  micToggle.type = "button";
+  micToggle.title = "Dual-Stream (Hyprnote): Bật thêm Micro để tách riêng giọng Bạn (tím) vs Đối phương (cyan)";
+
+  const transToggle = el(
+    "button",
+    "background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;",
+    "Dịch: Tắt"
+  );
+  transToggle.type = "button";
+  transToggle.title = "Dịch song ngữ realtime bằng 9Router (j): Tắt -> VI -> EN";
+
+  leftControls.append(langToggle, recBtn, micToggle, transToggle);
 
   const rightControls = el("div", "display:flex;align-items:center;gap:6px;");
   const mediaBtn = el(
     "button",
-    "background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:8px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;",
+    "background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;",
     "Media (0)"
   );
   mediaBtn.type = "button";
   const fwdBtn = el(
     "button",
-    "background:rgba(59,130,246,.2);color:#93c5fd;border:1px solid rgba(59,130,246,.4);border-radius:8px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;",
+    "background:rgba(59,130,246,.2);color:#93c5fd;border:1px solid rgba(59,130,246,.4);border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;",
     "Mở S2T"
   );
   fwdBtn.type = "button";
   rightControls.append(mediaBtn, fwdBtn);
   bar.append(leftControls, rightControls);
 
-  // Collapsible detected m3u8/audio streams drawer (hidden by default so transcript gets full space!)
+  // Status strip
+  const statusStrip = el(
+    "div",
+    "padding:5px 12px;background:#080e1c;border-bottom:1px solid #1e293b;font-size:11px;color:#94a3b8;display:flex;align-items:center;justify-content:space-between;"
+  );
+  const statusLbl = el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", "Sẵn sàng · Tự nhận tên người nói & ngôn ngữ");
+  statusStrip.appendChild(statusLbl);
+
+  // Collapsible detected m3u8/audio streams drawer
   const streamsWrap = el(
     "div",
     "display:none;padding:8px 12px;background:#050914;border-bottom:1px solid #1e293b;max-height:110px;overflow-y:auto;"
@@ -155,7 +231,7 @@
   const streamsList = el("div", "font-size:11px;color:#cbd5e1;", "Chưa phát hiện nguồn m3u8/audio.");
   streamsWrap.appendChild(streamsList);
 
-  // Scrolling Segment Card Feed (exact S2T v6.2 Document PiP dark-glass card style)
+  // Scrolling Segment Card Feed
   const liveBox = el(
     "div",
     "height:310px;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:#070b14;"
@@ -166,11 +242,11 @@
     "div",
     "padding:8px 14px;background:#050914;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;font-size:11px;"
   );
-  const footerLeft = el("span", "color:#94a3b8;", "Auto ngôn ngữ · Sliding Window · Tự cuộn");
-  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v6.9");
+  const footerLeft = el("span", "color:#94a3b8;", "Dual-Stream · Auto ngôn ngữ · Tự cuộn");
+  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.0");
   footer.append(footerLeft, footerRight);
 
-  panel.append(hdr, bar, streamsWrap, liveBox, footer);
+  panel.append(hdr, bar, statusStrip, streamsWrap, liveBox, footer);
   host.append(panel, fab);
   document.documentElement.appendChild(host);
 
@@ -201,7 +277,6 @@
       recBtn.style.background = "#e11d48";
       recBtn.style.color = "#ffffff";
       statusDot.style.background = "#fb7185";
-      statusLbl.textContent = "Đang nghe âm thanh tab...";
     } else {
       recBtn.textContent = "Thu âm Tab";
       recBtn.style.background = "#06B6D4";
@@ -217,28 +292,33 @@
         "div",
         "padding:14px;border-radius:12px;background:#0e1526;border:1px solid #1e293b;color:#94a3b8;font-size:13px;line-height:1.5;",
         isTabRecording
-          ? "Đang thu âm trực tiếp từ tab hiện tại (không cần micro). Lời thoại sẽ tự động xuất hiện và nhảy xuống dòng mỗi ~2 giây..."
-          : "Bấm 'Thu âm Tab' hoặc icon S2T trên thanh tiện ích để bắt đầu chép lời trực tiếp âm thanh của tab YouTube / Meet / Discord và lưu vào database."
+          ? "Đang thu âm trực tiếp từ tab hiện tại (16kHz Sliding Window). Lời thoại sẽ tự động xuất hiện kèm tên người nói..."
+          : "Bấm 'Thu âm Tab' để bắt thẳng âm thanh YouTube / Meet / Discord. Bật thêm '+ Mic (Bạn)' khi họp để tự tách giọng Bạn vs Đối phương."
       );
       liveBox.appendChild(emptyCard);
       return;
     }
 
-    liveLines.slice(-40).forEach((l, idx, arr) => {
+    liveLines.slice(-45).forEach((l, idx, arr) => {
       const isLast = idx === arr.length - 1;
+      const isMe = l.channel === "mic";
       const card = el(
         "div",
         `padding:11px 13px;border-radius:12px;transition:all .2s ease;background:${
-          isLast ? "rgba(8,32,50,.92)" : "#0e1526"
-        };border:1px solid ${isLast ? "#22d3ee" : "#1e293b"};${
-          isLast ? "box-shadow:0 0 18px rgba(34,211,238,.14);" : ""
-        }`
+          isLast ? (isMe ? "rgba(46,16,101,.65)" : "rgba(8,32,50,.92)") : "#0e1526"
+        };border:1px solid ${
+          isLast ? (isMe ? "#a78bfa" : "#22d3ee") : "#1e293b"
+        };${isLast ? "box-shadow:0 0 18px rgba(34,211,238,.14);" : ""}`
       );
       const topRow = el("div", "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;");
       const spkPill = el(
         "span",
-        "display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:rgba(6,182,212,.14);border:1px solid rgba(34,211,238,.38);color:#22d3ee;font-size:11px;font-weight:700;",
-        `• ${l.speaker || "Người nói 1"}`
+        `display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:${
+          isMe ? "rgba(139,92,246,.2)" : "rgba(6,182,212,.14)"
+        };border:1px solid ${
+          isMe ? "rgba(167,139,250,.48)" : "rgba(34,211,238,.38)"
+        };color:${isMe ? "#c4b5fd" : "#22d3ee"};font-size:11px;font-weight:700;`,
+        `• ${l.speaker || (isMe ? "Bạn (Mic)" : "Người nói 1")}`
       );
       const tsText = el(
         "span",
@@ -253,12 +333,35 @@
         l.text
       );
       card.append(topRow, body);
+
+      if (l.translation) {
+        const trEl = el(
+          "div",
+          "margin-top:6px;padding-top:6px;border-top:1px solid rgba(51,65,85,.65);font-size:13px;line-height:1.45;color:#c4b5fd;",
+          l.translation
+        );
+        card.appendChild(trEl);
+      }
       liveBox.appendChild(card);
     });
     liveBox.scrollTop = liveBox.scrollHeight;
   }
 
-  // Also capture YouTube live captions (.ytp-caption-segment) as instant zero-latency supplement if CC is on
+  function maybeTranslateLine(lineObj) {
+    if (!liveTransTarget || !lineObj?.text) return;
+    chrome.runtime.sendMessage(
+      { type: "S2T_LIVE_TRANSLATE", server: s2tServer, text: lineObj.text, target_lang: liveTransTarget },
+      (res) => {
+        const tr = String(res?.translated_text || "").trim();
+        if (res?.ok && tr && tr !== lineObj.text) {
+          lineObj.translation = tr;
+          renderLiveLines();
+        }
+      }
+    );
+  }
+
+  // YouTube CC instant supplement when CC is enabled
   setInterval(() => {
     if (!isTabRecording) return;
     const ytNodes = document.querySelectorAll(".ytp-caption-segment");
@@ -267,8 +370,10 @@
       if (cap && cap !== lastYtCap) {
         lastYtCap = cap;
         const sec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-        liveLines.push({ start: Math.max(0, sec - 2), end: sec, speaker: "YouTube CC", text: cap });
+        const ln = { start: Math.max(0, sec - 2), end: sec, speaker: `${detectActiveSpeakerName()} (CC)`, channel: "tab", text: cap };
+        liveLines.push(ln);
         renderLiveLines();
+        maybeTranslateLine(ln);
       }
     }
   }, 1400);
@@ -309,35 +414,13 @@
     const found = new Set(detectedStreams);
     document.querySelectorAll("video, audio, source").forEach((node) => {
       const src = node.currentSrc || node.getAttribute("src") || "";
-      if (src && (src.startsWith("http") || src.startsWith("blob:"))) {
-        found.add(src);
-      }
+      if (src && (src.startsWith("http") || src.startsWith("blob:"))) found.add(src);
     });
     detectedStreams = Array.from(found).slice(0, 20);
     updateBadgeAndVisibility();
   }
 
-  fab.addEventListener("click", () => {
-    panel.style.display = panel.style.display === "none" ? "block" : "none";
-    if (panel.style.display === "block") renderLiveLines();
-    scanDomMedia();
-  });
-
-  langToggle.addEventListener("click", () => {
-    activeLang = activeLang === "auto" ? "vi" : activeLang === "vi" ? "en" : "auto";
-    langToggle.textContent = activeLang === "auto" && detectedLang ? `AUTO · ${detectedLang.toUpperCase()}` : activeLang.toUpperCase();
-    chrome.runtime.sendMessage({ type: "S2T_SET_LIVE_LANG", lang: activeLang }, () => {});
-  });
-
-  mediaBtn.addEventListener("click", () => {
-    mediaExpanded = !mediaExpanded;
-    streamsWrap.style.display = mediaExpanded ? "block" : "none";
-  });
-
-  // Direct in-page 16kHz PCM16 WAV streaming capture (video.captureStream() for YouTube/Media -> zero popup, zero mic!)
-  const D_SR = 16000;
-  const D_OVERLAP = Math.round(D_SR * 0.55);
-
+  // 16kHz PCM16 WAV helpers
   function dDownsample(f32, inRate) {
     if (inRate === D_SR) return new Float32Array(f32);
     const ratio = inRate / D_SR;
@@ -379,39 +462,41 @@
     return btoa(bin);
   }
 
-  function dFlushChunk() {
-    if (dInFlight || !directMode) return;
-    if (dPcmSamples < D_SR * 0.7 || dSpeechSamples < D_SR * 0.2) {
-      if (dPcmSamples >= D_SR * 4.0) {
-        dPcmBufs = []; dPcmSamples = 0; dSpeechSamples = 0; dSilenceBlocks = 0; dChunkStartAt = Date.now();
+  function flushChannel(ch) {
+    if (ch.inFlight || !directMode) return;
+    if (ch.samples < D_SR * 0.7 || ch.speechSamples < D_SR * 0.2) {
+      if (ch.samples >= D_SR * 4.0) {
+        ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
       }
       return;
     }
     const capEnd = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-    const capStart = Math.max(0, Math.min(capEnd - 1, Math.round((dChunkStartAt - startedAt) / 1000)));
-    const fresh = new Float32Array(dPcmSamples);
+    const capStart = Math.max(0, Math.min(capEnd - 1, Math.round((ch.chunkStartAt - startedAt) / 1000)));
+    const spkName = ch.kind === "mic" ? "Bạn (Mic)" : detectActiveSpeakerName();
+    const fresh = new Float32Array(ch.samples);
     let p = 0;
-    for (const a of dPcmBufs) { fresh.set(a, p); p += a.length; }
-    const combined = new Float32Array(dOverlapTail.length + fresh.length);
-    combined.set(dOverlapTail, 0);
-    combined.set(fresh, dOverlapTail.length);
-    dOverlapTail = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
-    dPcmBufs = []; dPcmSamples = 0; dSpeechSamples = 0; dSilenceBlocks = 0; dChunkStartAt = Date.now();
+    for (const a of ch.bufs) { fresh.set(a, p); p += a.length; }
+    const combined = new Float32Array(ch.overlap.length + fresh.length);
+    combined.set(ch.overlap, 0);
+    combined.set(fresh, ch.overlap.length);
+    ch.overlap = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
+    ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
 
-    dInFlight = true;
+    ch.inFlight = true;
     const wavB64 = dEncodeWavB64(combined);
     chrome.runtime.sendMessage(
-      { type: "S2T_LIVE_CHUNK", server: s2tServer, wavB64, language: activeLang, prompt: dPrompt, prev_tail: dPrevTail },
+      { type: "S2T_LIVE_CHUNK", server: s2tServer, wavB64, language: activeLang, prompt: ch.prompt, prev_tail: ch.prevTail },
       (json) => {
-        dInFlight = false;
+        ch.inFlight = false;
         const txt = String(json?.text || "").trim();
         if (json?.ok && txt && !txt.includes("đã được nhận dạng thành công")) {
-          dPrompt = (dPrompt + " " + txt).trim().slice(-180);
-          dPrevTail = txt.split(/\s+/).slice(-8).join(" ");
+          ch.prompt = (ch.prompt + " " + txt).trim().slice(-180);
+          ch.prevTail = txt.split(/\s+/).slice(-8).join(" ");
           const line = {
             start: capStart,
             end: capEnd,
-            speaker: "Người nói 1",
+            speaker: spkName,
+            channel: ch.kind,
             text: txt,
             detected_language: json.detected_language || "",
             latency_ms: json.latency_ms || 0,
@@ -421,31 +506,61 @@
             detectedLang = String(line.detected_language);
             if (activeLang === "auto") langToggle.textContent = `AUTO · ${detectedLang.toUpperCase()}`;
           }
-          statusLbl.textContent = line.latency_ms ? `${line.latency_ms}ms · ${liveLines.length} dòng` : `${liveLines.length} dòng`;
+          statusLbl.textContent = `${line.latency_ms ? line.latency_ms + "ms · " : ""}${liveLines.length} dòng · ${spkName}`;
           renderLiveLines();
+          maybeTranslateLine(line);
         }
-        if (directMode && dPcmSamples >= D_SR * 2.0 && dSpeechSamples >= D_SR * 0.2) {
-          dFlushChunk();
+        if (directMode && ch.samples >= D_SR * 2.0 && ch.speechSamples >= D_SR * 0.2) {
+          flushChannel(ch);
         }
       }
     );
   }
 
+  function attachProcessorToStream(ctx, stream, ch) {
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const silent = ctx.createGain();
+    silent.gain.value = 0;
+    src.connect(proc);
+    proc.connect(silent);
+    silent.connect(ctx.destination);
+    const inRate = ctx.sampleRate || 48000;
+    proc.onaudioprocess = (ev) => {
+      if (!directMode) return;
+      const inp = ev.inputBuffer.getChannelData(0);
+      let sq = 0;
+      for (let i = 0; i < inp.length; i++) sq += inp[i] * inp[i];
+      const rms = Math.sqrt(sq / inp.length);
+      const ds = dDownsample(inp, inRate);
+      if (ch.samples === 0) ch.chunkStartAt = Date.now();
+      ch.bufs.push(ds);
+      ch.samples += ds.length;
+      if (rms >= 0.006) { ch.speechSamples += ds.length; ch.silenceBlocks = 0; }
+      else { ch.silenceBlocks++; }
+      if (ch.samples > D_SR * 7.0 && ch.bufs.length > 4) {
+        const drop = ch.bufs.shift();
+        ch.samples -= drop.length;
+      }
+      const dur = ch.samples / D_SR;
+      if (!ch.inFlight && ((dur >= 2.0 && ch.silenceBlocks >= 5 && ch.speechSamples > 0) || dur >= 4.0)) {
+        flushChannel(ch);
+      }
+    };
+    return { src, proc };
+  }
+
   async function startDirectMediaCapture() {
     let stream = null;
-    // Tier 1: Capture playing <video>/<audio> element directly (YouTube, movies, audio players — 0 popup, 0 mic!)
     const mediaNodes = Array.from(document.querySelectorAll("video, audio"));
     const playingNode = mediaNodes.find((n) => !n.paused && !n.ended && n.readyState >= 2) || mediaNodes.find((n) => n.readyState >= 1);
     if (playingNode && typeof (playingNode.captureStream || playingNode.mozCaptureStream) === "function") {
       try {
         const cap = playingNode.captureStream ? playingNode.captureStream() : playingNode.mozCaptureStream();
         const aTracks = cap.getAudioTracks();
-        if (aTracks.length > 0) {
-          stream = new MediaStream(aTracks);
-        }
+        if (aTracks.length > 0) stream = new MediaStream(aTracks);
       } catch {}
     }
-    // Tier 2: Tab audio picker fallback (for WebRTC Meet/Discord where audio isn't in <video>)
     if (!stream && navigator.mediaDevices?.getDisplayMedia) {
       try {
         const disp = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
@@ -463,58 +578,52 @@
     directStream = stream;
     directMode = true;
     directChunks = [];
-    dPcmBufs = []; dPcmSamples = 0; dOverlapTail = new Float32Array(0);
-    dSpeechSamples = 0; dSilenceBlocks = 0; dPrompt = ""; dPrevTail = "";
+    tabCh = makeChannelState("tab");
+    micCh = makeChannelState("mic");
     startedAt = Date.now();
-    dChunkStartAt = startedAt;
+    tabCh.chunkStartAt = startedAt;
+    micCh.chunkStartAt = startedAt;
 
     directCtx = new AudioContext();
-    const src = directCtx.createMediaStreamSource(stream);
-    directProc = directCtx.createScriptProcessor(4096, 1, 1);
-    const silent = directCtx.createGain();
-    silent.gain.value = 0;
-    src.connect(directProc);
-    directProc.connect(silent);
-    silent.connect(directCtx.destination);
-    const inRate = directCtx.sampleRate || 48000;
+    if (directCtx.state === "suspended") {
+      try { await directCtx.resume(); } catch {}
+    }
+    const mixDest = directCtx.createMediaStreamDestination();
+    const tabAttached = attachProcessorToStream(directCtx, stream, tabCh);
+    tabProc = tabAttached.proc;
+    tabAttached.src.connect(mixDest);
 
-    directProc.onaudioprocess = (ev) => {
-      if (!directMode) return;
-      const inp = ev.inputBuffer.getChannelData(0);
-      let sq = 0;
-      for (let i = 0; i < inp.length; i++) sq += inp[i] * inp[i];
-      const rms = Math.sqrt(sq / inp.length);
-      const ds = dDownsample(inp, inRate);
-      if (dPcmSamples === 0) dChunkStartAt = Date.now();
-      dPcmBufs.push(ds);
-      dPcmSamples += ds.length;
-      if (rms >= 0.006) { dSpeechSamples += ds.length; dSilenceBlocks = 0; }
-      else { dSilenceBlocks++; }
-      if (dPcmSamples > D_SR * 7.0 && dPcmBufs.length > 4) {
-        const drop = dPcmBufs.shift();
-        dPcmSamples -= drop.length;
+    // Hyprnote / Meetily Dual-Stream: optional user Microphone on separate channel ("Bạn (Mic)")
+    if (dualMicEnabled && navigator.mediaDevices?.getUserMedia) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const micAttached = attachProcessorToStream(directCtx, micStream, micCh);
+        micProc = micAttached.proc;
+        micAttached.src.connect(mixDest);
+      } catch {
+        dualMicEnabled = false;
+        updateMicPill();
       }
-      const dur = dPcmSamples / D_SR;
-      if (!dInFlight && ((dur >= 2.0 && dSilenceBlocks >= 5 && dSpeechSamples > 0) || dur >= 4.0)) {
-        dFlushChunk();
-      }
-    };
+    }
 
     try {
-      directRec = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      directRec = new MediaRecorder(mixDest.stream, { mimeType: "audio/webm" });
       directRec.ondataavailable = (e) => { if (e.data.size > 0) directChunks.push(e.data); };
       directRec.start(1000);
     } catch {}
 
     setRecButtonState(true);
-    statusLbl.textContent = "Đang nghe trực tiếp video/tab (16kHz)...";
+    statusLbl.textContent = dualMicEnabled
+      ? `Dual-Stream: ${detectActiveSpeakerName()} + Bạn (Mic)`
+      : `Đang nghe trực tiếp: ${detectActiveSpeakerName()} (16kHz)`;
     renderLiveLines();
     return true;
   }
 
   async function stopDirectMediaCapture(saveToDb) {
     directMode = false;
-    if (directProc) { try { directProc.disconnect(); } catch {} directProc = null; }
+    if (tabProc) { try { tabProc.disconnect(); } catch {} tabProc = null; }
+    if (micProc) { try { micProc.disconnect(); } catch {} micProc = null; }
     if (directCtx) { try { await directCtx.close(); } catch {} directCtx = null; }
     let fullBlob = null;
     if (directRec && directRec.state !== "inactive") {
@@ -525,6 +634,7 @@
     }
     directRec = null;
     if (directStream) { directStream.getTracks().forEach((t) => t.stop()); directStream = null; }
+    if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
     setRecButtonState(false);
 
     if (!saveToDb) return null;
@@ -536,7 +646,7 @@
       });
       return await new Promise((resolve) => {
         chrome.runtime.sendMessage(
-          { type: "S2T_UPLOAD_CALL", server: s2tServer, audioB64: b64, mimeType: "audio/webm", title: document.title.slice(0, 70), source_info: `Extension (${location.hostname}): ${location.href}` },
+          { type: "S2T_UPLOAD_CALL", server: s2tServer, audioB64: b64, mimeType: "audio/webm", title: document.title.slice(0, 70), source_info: `Extension v7.0 (${location.hostname}): ${location.href}` },
           (res) => resolve(res?.data?.data?.id || null)
         );
       });
@@ -547,7 +657,7 @@
           {
             type: "S2T_SAVE_TRANSCRIPT",
             server: s2tServer,
-            payload: { title: document.title.slice(0, 70), transcript: liveLines.map((l) => l.text).join(" "), segments: liveLines, source_info: `Extension (${location.hostname}): ${location.href}` },
+            payload: { title: document.title.slice(0, 70), transcript: liveLines.map((l) => l.text).join(" "), segments: liveLines, source_info: `Extension v7.0 (${location.hostname}): ${location.href}` },
           },
           (res) => resolve(res?.data?.data?.id || null)
         );
@@ -556,22 +666,59 @@
     return null;
   }
 
+  function updateMicPill() {
+    micToggle.style.background = dualMicEnabled ? "rgba(139,92,246,.28)" : "#111827";
+    micToggle.style.borderColor = dualMicEnabled ? "#a78bfa" : "#334155";
+    micToggle.style.color = dualMicEnabled ? "#e9d5ff" : "#cbd5e1";
+    micToggle.textContent = dualMicEnabled ? "Mic: Bật" : "+ Mic (Bạn)";
+  }
+
+  fab.addEventListener("click", () => {
+    panel.style.display = panel.style.display === "none" ? "block" : "none";
+    if (panel.style.display === "block") renderLiveLines();
+    scanDomMedia();
+  });
+
+  langToggle.addEventListener("click", () => {
+    activeLang = activeLang === "auto" ? "vi" : activeLang === "vi" ? "en" : "auto";
+    langToggle.textContent = activeLang === "auto" && detectedLang ? `AUTO · ${detectedLang.toUpperCase()}` : activeLang.toUpperCase();
+    chrome.runtime.sendMessage({ type: "S2T_SET_LIVE_LANG", lang: activeLang }, () => {});
+  });
+
+  micToggle.addEventListener("click", () => {
+    dualMicEnabled = !dualMicEnabled;
+    updateMicPill();
+    statusLbl.textContent = dualMicEnabled ? "Đã bật Dual-Stream (+ Mic Bạn) cho lần thu tới" : "Chỉ thu âm thanh Tab (không dùng Mic)";
+  });
+
+  transToggle.addEventListener("click", () => {
+    liveTransTarget = liveTransTarget === "" ? "vi" : liveTransTarget === "vi" ? "en" : "";
+    transToggle.textContent = liveTransTarget ? `Dịch → ${liveTransTarget.toUpperCase()}` : "Dịch: Tắt";
+    transToggle.style.background = liveTransTarget ? "rgba(6,182,212,.22)" : "#111827";
+    transToggle.style.borderColor = liveTransTarget ? "#22d3ee" : "#334155";
+    transToggle.style.color = liveTransTarget ? "#67e8f9" : "#cbd5e1";
+  });
+
+  mediaBtn.addEventListener("click", () => {
+    mediaExpanded = !mediaExpanded;
+    streamsWrap.style.display = mediaExpanded ? "block" : "none";
+  });
+
   recBtn.addEventListener("click", async () => {
     if (isTabRecording) {
       statusLbl.textContent = "Đang lưu vào DB S2T...";
       if (directMode) {
         const savedId = await stopDirectMediaCapture(true);
-        statusLbl.textContent = savedId ? `Đã lưu #${savedId}` : "Đã dừng";
+        statusLbl.textContent = savedId ? `Đã lưu vào DB S2T (#${savedId})` : "Đã dừng";
       } else {
         chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
           setRecButtonState(false);
-          statusLbl.textContent = res?.savedId ? `Đã lưu #${res.savedId}` : "Đã dừng";
+          statusLbl.textContent = res?.savedId ? `Đã lưu vào DB S2T (#${res.savedId})` : "Đã dừng";
         });
       }
     } else {
       statusLbl.textContent = "Đang kết nối âm thanh tab...";
       startedAt = Date.now();
-      // Try direct <video>/<audio> captureStream() first (instant, zero mic prompt, works directly from floating window!)
       const okDirect = await startDirectMediaCapture();
       if (okDirect) return;
       chrome.runtime.sendMessage(
@@ -604,9 +751,7 @@
         chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
           setRecButtonState(false);
           panel.style.display = "none";
-          if (res?.savedId) {
-            window.open(`${s2tServer}/audio/${res.savedId}`, "_blank");
-          }
+          if (res?.savedId) window.open(`${s2tServer}/audio/${res.savedId}`, "_blank");
         });
       }
     } else {
@@ -634,7 +779,8 @@
       return true;
     }
     if (msg?.type === "S2T_APPEND_LINE") {
-      const line = msg.line || { start: msg.start || 0, end: (msg.start || 0) + 3, speaker: msg.speaker || "Người nói 1", text: msg.text || "" };
+      const line = msg.line || { start: msg.start || 0, end: (msg.start || 0) + 3, speaker: detectActiveSpeakerName(), channel: "tab", text: msg.text || "" };
+      if (!line.speaker || line.speaker === "Người nói 1") line.speaker = detectActiveSpeakerName();
       if (line.text) {
         host.style.display = "block";
         fab.style.display = "inline-flex";
@@ -644,8 +790,9 @@
           detectedLang = String(line.detected_language);
           if (activeLang === "auto") langToggle.textContent = `AUTO · ${detectedLang.toUpperCase()}`;
         }
-        statusLbl.textContent = line.latency_ms ? `${line.latency_ms}ms · ${liveLines.length} dòng` : `${liveLines.length} dòng`;
+        statusLbl.textContent = `${line.latency_ms ? line.latency_ms + "ms · " : ""}${liveLines.length} dòng · ${line.speaker}`;
         renderLiveLines();
+        maybeTranslateLine(line);
       }
       sendResponse({ ok: true, count: liveLines.length });
       return true;

@@ -50,7 +50,9 @@ export function FloatingTranscriptPiP({
 }: FloatingTranscriptPiPProps) {
   const [pipOpen, setPipOpen] = useState(false);
   const [fallbackOpen, setFallbackOpen] = useState(false);
-  const [liveLang, setLiveLang] = useState<"vi-VN" | "en-US">("vi-VN");
+  const [liveLang, setLiveLang] = useState<"auto" | "vi-VN" | "en-US">("auto");
+  const [liveTransTarget, setLiveTransTarget] = useState<"" | "vi" | "en">("");
+  const [liveTranslations, setLiveTranslations] = useState<Record<number, string>>({});
   const [listening, setListening] = useState(false);
   const [liveLines, setLiveLines] = useState<LiveLine[]>([]);
   const [interimText, setInterimText] = useState("");
@@ -104,7 +106,7 @@ export function FloatingTranscriptPiP({
     setInterimText("");
   };
 
-  const startSpeechRecognition = (lang: "vi-VN" | "en-US" = liveLang) => {
+  const startSpeechRecognition = (lang: "auto" | "vi-VN" | "en-US" = liveLang) => {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       setLiveLines((prev) => [
@@ -121,7 +123,7 @@ export function FloatingTranscriptPiP({
     stopSpeechRecognition();
     startedAtRef.current = Date.now();
     const sr = new SR();
-    sr.lang = lang;
+    sr.lang = lang === "auto" ? "vi-VN" : lang;
     sr.continuous = true;
     sr.interimResults = true;
     sr.onresult = (ev: any) => {
@@ -131,10 +133,24 @@ export function FloatingTranscriptPiP({
         const txt = String(res[0]?.transcript || "").trim();
         if (res.isFinal && txt) {
           const sec = Math.max(0, Math.round((Date.now() - startedAtRef.current) / 1000));
-          setLiveLines((prev) => [
-            ...prev,
-            { start: Math.max(0, sec - 3), end: sec, speaker: "Người nói trực tiếp", text: txt },
-          ]);
+          setLiveLines((prev) => {
+            const nextIdx = prev.length;
+            if (liveTransTarget) {
+              fetch("/api.php?action=live_translate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: txt, target_lang: liveTransTarget }),
+              })
+                .then((r) => r.json())
+                .then((d) => {
+                  if (d?.ok && d?.translated_text) {
+                    setLiveTranslations((m) => ({ ...m, [nextIdx]: String(d.translated_text) }));
+                  }
+                })
+                .catch(() => {});
+            }
+            return [...prev, { start: Math.max(0, sec - 3), end: sec, speaker: "Người nói 1", text: txt }];
+          });
         } else {
           interim += txt + " ";
         }
@@ -186,8 +202,8 @@ export function FloatingTranscriptPiP({
               ? "background:rgba(6,182,212,.16);color:#67e8f9;border:1px solid rgba(34,211,238,.38);"
               : "background:rgba(139,92,246,.18);color:#ddd6fe;border:1px solid rgba(167,139,250,.4);";
             const cardStyle = isActive
-              ? "background:linear-gradient(135deg,rgba(6,182,212,.22),rgba(59,130,246,.16),rgba(139,92,246,.22));border:1px solid rgba(34,211,238,.78);box-shadow:0 8px 24px rgba(6,182,212,.18);transform:translateX(2px);"
-              : `background:rgba(15,23,42,.74);border:1px solid rgba(51,65,85,.55);opacity:${isPast ? "0.68" : "0.9"};`;
+              ? "background:rgba(8,32,50,.92);border:1px solid #22d3ee;box-shadow:0 0 18px rgba(34,211,238,.16);"
+              : `background:#0e1526;border:1px solid #1e293b;opacity:${isPast ? "0.74" : "0.94"};`;
             const liveBadge = isActive
               ? `<span style="display:inline-flex;align-items:center;gap:5px;color:#22d3ee;font-weight:700;font-size:10px;letter-spacing:.02em;"><span style="width:6px;height:6px;border-radius:999px;background:#22d3ee;box-shadow:0 0 8px #22d3ee;"></span>Đang nói</span>`
               : "";
@@ -236,15 +252,20 @@ export function FloatingTranscriptPiP({
       const items = liveLines
         .map((l, idx) => {
           const isLatest = idx === liveLines.length - 1;
-          const cardStyle = isLatest
-            ? "background:linear-gradient(135deg,rgba(6,182,212,.2),rgba(139,92,246,.2));border:1px solid rgba(34,211,238,.65);"
-            : "background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.5);opacity:.82;";
-          return `<div style="margin-bottom:8px;padding:9px 12px;border-radius:12px;${cardStyle}">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-              <span style="font-size:10.5px;color:#67e8f9;font-weight:700;">● ${escHtml(l.speaker || "Người nói trực tiếp")}</span>
-              <span style="font-family:ui-monospace,monospace;font-size:10px;color:#94a3b8;">${fmtMMSS(l.start)} – ${fmtMMSS(l.end)}</span>
+            const cardStyle = isLatest
+            ? "background:rgba(8,32,50,.92);border:1px solid #22d3ee;box-shadow:0 0 18px rgba(34,211,238,.14);"
+            : "background:#0e1526;border:1px solid #1e293b;opacity:.88;";
+          const tr = liveTranslations[idx] || "";
+          const trHtml = tr
+            ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(51,65,85,.65);color:#c4b5fd;font-size:12.5px;line-height:1.45;">${escHtml(tr)}</div>`
+            : "";
+          return `<div style="margin-bottom:10px;padding:11px 13px;border-radius:12px;${cardStyle}">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;background:rgba(6,182,212,.14);border:1px solid rgba(34,211,238,.38);font-size:11px;color:#22d3ee;font-weight:700;">• ${escHtml(l.speaker || "Người nói 1")}</span>
+              <span style="font-family:ui-monospace,monospace;font-size:11px;color:#94a3b8;">${fmtMMSS(l.start)} - ${fmtMMSS(l.end)}</span>
             </div>
-            <div style="font-size:13.5px;line-height:1.5;color:#f8fafc;">${escHtml(l.text)}</div>
+            <div style="font-size:14px;line-height:1.5;color:#f8fafc;">${escHtml(l.text)}</div>
+            ${trHtml}
           </div>`;
         })
         .join("");
@@ -261,7 +282,7 @@ export function FloatingTranscriptPiP({
 
   useEffect(() => {
     renderIntoPiP();
-  }, [segments, activeIndex, translations, activeSpeaker, activeText, activeTranslation, liveLines, interimText, mode, pipOpen]);
+  }, [segments, activeIndex, translations, activeSpeaker, activeText, activeTranslation, liveLines, liveTranslations, interimText, mode, pipOpen]);
 
   useEffect(() => {
     if (!fallbackOpen) return;
@@ -311,10 +332,10 @@ export function FloatingTranscriptPiP({
             </div>
             <button id="s2t-pip-close" style="background:rgba(7,11,20,.42);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:4px 10px;font-size:11.5px;cursor:pointer;font-weight:700;flex-shrink:0;">Đóng &amp; Lưu</button>
           </div>
-          <div id="s2t-pip-content" style="flex:1;overflow-y:auto;padding:12px;"></div>
-          <div style="padding:7px 14px;background:rgba(2,6,23,.9);border-top:1px solid rgba(51,65,85,.6);font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;align-items:center;">
+          <div id="s2t-pip-content" style="flex:1;overflow-y:auto;padding:12px;background:#070b14;"></div>
+          <div style="padding:8px 14px;background:#050914;border-top:1px solid #1e293b;font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;align-items:center;">
             <span>Nhấn đúp dòng bất kỳ để tua · Tự cuộn theo giọng nói</span>
-            <span style="color:#22d3ee;font-weight:700;">S2T v6.2</span>
+            <span style="color:#22d3ee;font-weight:800;">S2T v7.0</span>
           </div>
         `;
         win.document.getElementById("s2t-pip-close")?.addEventListener("click", () => handleClosePiP());
@@ -400,59 +421,73 @@ export function FloatingTranscriptPiP({
       {fallbackOpen && (
         <div
           data-testid="s2t-pip-floating-panel"
-          className="fixed bottom-5 right-5 z-50 w-[440px] max-w-[94vw] rounded-2xl overflow-hidden shadow-2xl border border-cyan-500/45 bg-slate-950/95 text-slate-100 backdrop-blur-xl"
+          className="fixed bottom-5 right-5 z-50 w-[460px] max-w-[95vw] rounded-2xl overflow-hidden shadow-2xl border border-cyan-400/35 bg-[#070b14] text-slate-100"
         >
-          <div className="bg-gradient-to-r from-cyan-500 via-blue-600 to-violet-600 px-3.5 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-white min-w-0">
+          <div className="bg-gradient-to-r from-cyan-500 via-blue-500 to-violet-500 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-extrabold text-white min-w-0">
               <span className="h-2 w-2 rounded-full bg-white shadow-[0_0_8px_#fff] shrink-0" />
               <span className="truncate">S2T Cửa sổ nổi · {title}</span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleClosePiP}
+              className="px-2.5 py-1 rounded-lg bg-slate-950/45 hover:bg-rose-600 text-white text-xs font-bold border border-white/20 cursor-pointer shrink-0"
+            >
+              Đóng &amp; Lưu
+            </button>
+          </div>
+
+          {/* Synchronized Studio Sub-bar (matches S2T Extension v7.0) */}
+          <div className="px-3 py-2 bg-[#0b1120] border-b border-slate-800 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
               {mode === "live" && (
                 <>
-                  <div className="inline-flex rounded-md overflow-hidden border border-white/25 text-[10px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLiveLang("vi-VN");
-                        if (listening) startSpeechRecognition("vi-VN");
-                      }}
-                      className={`px-1.5 py-0.5 cursor-pointer ${liveLang === "vi-VN" ? "bg-white text-slate-950" : "bg-slate-900/50 text-white"}`}
-                    >
-                      VI
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLiveLang("en-US");
-                        if (listening) startSpeechRecognition("en-US");
-                      }}
-                      className={`px-1.5 py-0.5 cursor-pointer ${liveLang === "en-US" ? "bg-white text-slate-950" : "bg-slate-900/50 text-white"}`}
-                    >
-                      EN
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = liveLang === "auto" ? "vi-VN" : liveLang === "vi-VN" ? "en-US" : "auto";
+                      setLiveLang(next);
+                      if (listening) startSpeechRecognition(next);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-[#111827] text-sky-400 border border-cyan-400/35 font-extrabold cursor-pointer"
+                  >
+                    {liveLang === "auto" ? "AUTO" : liveLang === "vi-VN" ? "VI" : "EN"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => (listening ? stopSpeechRecognition() : startSpeechRecognition(liveLang))}
-                    className="px-2 py-0.5 rounded bg-slate-900/50 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    className={`px-2.5 py-1 rounded-lg font-extrabold flex items-center gap-1 cursor-pointer ${
+                      listening ? "bg-rose-600 text-white" : "bg-cyan-500 text-slate-950"
+                    }`}
                   >
                     {listening ? <Square className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                    {listening ? "Dừng" : "Thu"}
+                    {listening ? "Đang thu · Dừng" : "Thu trực tiếp"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLiveTransTarget((t) => (t === "" ? "vi" : t === "vi" ? "en" : ""))}
+                    className={`px-2 py-1 rounded-lg font-bold border cursor-pointer ${
+                      liveTransTarget
+                        ? "bg-cyan-500/20 border-cyan-400 text-cyan-300"
+                        : "bg-[#111827] border-slate-700 text-slate-300"
+                    }`}
+                  >
+                    {liveTransTarget ? `Dịch → ${liveTransTarget.toUpperCase()}` : "Dịch: Tắt"}
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                onClick={handleClosePiP}
-                className="px-2.5 py-0.5 rounded-md bg-slate-950/45 hover:bg-rose-600 text-white text-[11px] font-bold border border-white/20 cursor-pointer"
-              >
-                Đóng &amp; Lưu
-              </button>
+              {mode === "playback" && (
+                <span className="text-slate-400 font-semibold">
+                  {segments.length} phân đoạn · Đồng bộ theo âm thanh
+                </span>
+              )}
             </div>
+            <span className="text-[10.5px] font-mono text-cyan-400">
+              {mode === "live" ? (listening ? "Đang nghe..." : "Sẵn sàng") : "Playback PiP"}
+            </span>
           </div>
 
-          <div ref={fallbackListRef} className="p-3 max-h-80 overflow-y-auto space-y-2">
+          <div ref={fallbackListRef} className="p-3 h-[310px] overflow-y-auto space-y-2.5 bg-[#070b14]">
             {mode === "playback" ? (
               segments.length > 0 ? (
                 segments.map((seg, idx) => {
@@ -468,37 +503,37 @@ export function FloatingTranscriptPiP({
                       }}
                       onDoubleClick={() => onSeek?.(seg.start)}
                       title="Nhấn đúp để tua đến đoạn này"
-                      className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                      className={`p-3 rounded-xl border transition-all cursor-pointer ${
                         isActive
-                          ? "border-cyan-400/80 bg-gradient-to-r from-cyan-500/20 via-blue-500/15 to-violet-500/20 shadow-lg"
-                          : "border-slate-800 bg-slate-900/75 hover:border-cyan-500/45 opacity-80 hover:opacity-100"
+                          ? "border-cyan-400 bg-[#082032]/95 shadow-[0_0_18px_rgba(34,211,238,.14)]"
+                          : "border-slate-800 bg-[#0e1526] hover:border-cyan-500/45 opacity-85 hover:opacity-100"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                             isFirst
                               ? "bg-cyan-500/15 text-cyan-300 border-cyan-400/35"
                               : "bg-violet-500/15 text-violet-300 border-violet-400/35"
                           }`}
                         >
-                          ● {spk}
+                          • {spk}
                         </span>
-                        <span className="font-mono text-[10px] text-slate-400">
-                          {fmtMMSS(seg.start)} – {fmtMMSS(seg.end)} {isActive ? "· Đang nói" : ""}
+                        <span className="font-mono text-[11px] text-slate-400">
+                          {fmtMMSS(seg.start)} - {fmtMMSS(seg.end)} {isActive ? "· Đang nói" : ""}
                         </span>
                       </div>
-                      <p className={`text-[13px] leading-relaxed ${isActive ? "text-white font-semibold" : "text-slate-200"}`}>
+                      <p className={`text-[14px] leading-relaxed ${isActive ? "text-white font-medium" : "text-slate-200"}`}>
                         {seg.text}
                       </p>
-                      {tr && <p className="mt-1.5 pt-1.5 border-t border-slate-800 text-violet-300 text-xs">{tr}</p>}
+                      {tr && <p className="mt-1.5 pt-1.5 border-t border-slate-800 text-violet-300 text-[13px]">{tr}</p>}
                     </div>
                   );
                 })
               ) : (
-                <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-sm">
-                  {activeSpeaker && <div className="text-xs font-bold text-cyan-400 mb-1">● {activeSpeaker}</div>}
-                  <p className="leading-relaxed text-slate-200">
+                <div className="p-3.5 rounded-xl bg-[#0e1526] border border-slate-800 text-[13px]">
+                  {activeSpeaker && <div className="text-xs font-bold text-cyan-400 mb-1">• {activeSpeaker}</div>}
+                  <p className="leading-relaxed text-slate-300">
                     {activeText || "Phát audio/video để xem lời chép tự động nhảy xuống dòng realtime..."}
                   </p>
                   {activeTranslation && (
@@ -509,30 +544,37 @@ export function FloatingTranscriptPiP({
             ) : (
               <>
                 {liveLines.length === 0 && !interimText && (
-                  <p className="text-xs text-slate-400 py-4 text-center">
-                    Đang lắng nghe lời thoại trực tiếp từ cuộc họp / phim / YouTube...
-                  </p>
+                  <div className="p-3.5 rounded-xl bg-[#0e1526] border border-slate-800 text-[13px] text-slate-400 leading-relaxed">
+                    Đang lắng nghe lời thoại trực tiếp từ cuộc họp / phim / YouTube... Bật nút <strong>Dịch → VI / EN</strong> để dịch song ngữ tức thì.
+                  </div>
                 )}
                 {liveLines.map((l, idx) => (
                   <div
                     key={idx}
-                    className={`p-2.5 rounded-xl border ${
+                    className={`p-3 rounded-xl border ${
                       idx === liveLines.length - 1
-                        ? "border-cyan-400/70 bg-gradient-to-r from-cyan-500/20 to-violet-500/20"
-                        : "border-slate-800 bg-slate-900/75 opacity-85"
+                        ? "border-cyan-400 bg-[#082032]/95 shadow-[0_0_18px_rgba(34,211,238,.14)]"
+                        : "border-slate-800 bg-[#0e1526] opacity-90"
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] mb-1">
-                      <span className="font-bold text-cyan-300">● {l.speaker || "Người nói trực tiếp"}</span>
+                    <div className="flex items-center justify-between text-[11px] mb-1.5">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 font-bold text-cyan-300">
+                        • {l.speaker || "Người nói 1"}
+                      </span>
                       <span className="font-mono text-slate-400">
-                        {fmtMMSS(l.start)} – {fmtMMSS(l.end)}
+                        {fmtMMSS(l.start)} - {fmtMMSS(l.end)}
                       </span>
                     </div>
-                    <div className="text-[13px] text-slate-100 leading-relaxed">{l.text}</div>
+                    <div className="text-[14px] text-slate-100 leading-relaxed">{l.text}</div>
+                    {liveTranslations[idx] && (
+                      <div className="mt-1.5 pt-1.5 border-t border-slate-800 text-[13px] text-violet-300">
+                        {liveTranslations[idx]}
+                      </div>
+                    )}
                   </div>
                 ))}
                 {interimText && (
-                  <div className="p-2 rounded-lg border border-dashed border-cyan-500/40 bg-slate-900/50 text-xs italic text-slate-300">
+                  <div className="p-2.5 rounded-xl border border-dashed border-cyan-500/40 bg-[#0e1526]/70 text-xs italic text-slate-300">
                     {interimText}...
                   </div>
                 )}
@@ -540,9 +582,9 @@ export function FloatingTranscriptPiP({
             )}
           </div>
 
-          <div className="px-3.5 py-1.5 bg-slate-950 border-t border-slate-800/80 text-[10.5px] text-slate-400 flex items-center justify-between">
+          <div className="px-3.5 py-2 bg-[#050914] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
             <span>Nhấn đúp dòng bất kỳ để tua · Tự cuộn theo giọng nói</span>
-            <span className="text-cyan-400 font-bold">S2T v6.2</span>
+            <span className="text-cyan-400 font-extrabold">S2T v7.0</span>
           </div>
         </div>
       )}

@@ -516,6 +516,22 @@ try {
                 'latency_ms' => (int)($asr['latency_ms'] ?? 0),
             ]);
 
+        case 'live_translate':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Method not allowed'], 405);
+            }
+            $in = getInputData();
+            $txt = trim((string)($in['text'] ?? ''));
+            $target = trim((string)($in['target_lang'] ?? 'vi')) ?: 'vi';
+            if ($txt === '') {
+                jsonOut(['ok' => true, 'translated_text' => '', 'provider' => 'none']);
+            }
+            $tr = AsrClient::liveTranslate($txt, $target);
+            if (!$tr['ok']) {
+                jsonOut(['ok' => false, 'error' => (string)($tr['error'] ?? 'Live translate failed')], 502);
+            }
+            jsonOut($tr['data']);
+
         case 'save_live_transcript':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
