@@ -17,21 +17,21 @@ interface MultiTrackFiles {
 }
 
 /**
- * Detects if a file is an audio file
+ * Detects if a file is an audio file (any standard or lossless format — auto-converted to lightweight OGG/Opus)
  */
 export const isAudioFile = (file: File): boolean => {
 	return file.type.startsWith('audio/') || 
-		   ['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg'].some(ext => 
+		   ['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wma', '.amr', '.aiff', '.aif', '.caf', '.ac3', '.mp2', '.spx', '.mka', '.webm'].some(ext => 
 			   file.name.toLowerCase().endsWith(ext)
 		   );
 };
 
 /**
- * Detects if a file is a video file
+ * Detects if a file is a video file (any container — auto-extracted to ultra-light OGG/Opus)
  */
 export const isVideoFile = (file: File): boolean => {
 	return file.type.startsWith('video/') || 
-		   ['.mp4', '.avi', '.mov', '.mkv', '.wmv', '.flv', '.webm'].some(ext => 
+		   ['.mp4', '.avi', '.mov', '.mkv', '.wmv', '.flv', '.webm', '.ts', '.m2ts', '.mts', '.3gp', '.3g2', '.mpg', '.mpeg', '.m4v', '.ogv', '.asf', '.vob', '.rmvb'].some(ext => 
 			   file.name.toLowerCase().endsWith(ext)
 		   );
 };

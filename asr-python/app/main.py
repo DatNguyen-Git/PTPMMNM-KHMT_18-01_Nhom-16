@@ -1096,3 +1096,92 @@ def translate_multi(req: TranslateMultiRequest) -> dict:
                 seg["translated_text"] = _apply_glossary(str(seg["translated_text"]), req.glossary)
         results[lang] = res
     return {"ok": True, "langs": langs, "results": results}
+
+
+def _probe_media_info(path: str) -> tuple[float, bool, bool]:
+    """Return (duration_sec, has_audio, has_video) via ffprobe."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration:stream=codec_type",
+                "-of", "json", path,
+            ],
+            capture_output=True, text=True, timeout=20,
+        )
+        if proc.returncode != 0:
+            return (0.0, True, False)
+        info = json.loads(proc.stdout or "{}")
+        dur = float((info.get("format") or {}).get("duration") or 0.0)
+        streams = info.get("streams") or []
+        has_audio = any((s.get("codec_type") == "audio") for s in streams)
+        has_video = any((s.get("codec_type") == "video") for s in streams)
+        return (dur, has_audio, has_video)
+    except Exception:
+        return (0.0, True, False)
+
+
+@app.post("/optimize-media")
+async def optimize_media(file: UploadFile = File(...)) -> Response:
+    """Convert ANY audio or video format into ultra-light speech-optimized OGG/Opus (24kbps mono 24kHz).
+
+    - Audio path (wav/flac/mp3/m4a/aac/wma/amr/aiff/caf/ac3/ogg/opus/webm/...):
+      re-encodes to libopus 24k VoIP mono (~180 KB/min, 5x-60x smaller, ~0.15s CPU).
+    - Video path (mp4/mov/mkv/avi/wmv/flv/webm/ts/m2ts/3gp/mpg/m4v/ogv/...):
+      strips video frames (-vn) and extracts libopus 24k VoIP mono (10x-150x smaller, <0.5s CPU).
+    """
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=422, detail="Tệp media rỗng (0 byte).")
+    orig_bytes = len(raw)
+    suffix = Path(file.filename or "media.bin").suffix or ".bin"
+
+    with tempfile.TemporaryDirectory(prefix="s2t_opt_") as tmp:
+        src_path = os.path.join(tmp, f"input{suffix}")
+        out_path = os.path.join(tmp, "optimized.ogg")
+        with open(src_path, "wb") as f:
+            f.write(raw)
+
+        dur, has_audio, has_video = _probe_media_info(src_path)
+        if not has_audio:
+            raise HTTPException(status_code=422, detail="Tệp video/media không có rãnh âm thanh (audio track) để chuyển đổi.")
+
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", src_path,
+            "-vn", "-sn", "-dn",
+            "-map", "0:a:0",
+            "-ac", "1",
+            "-ar", "24000",
+            "-c:a", "libopus",
+            "-b:a", "24k",
+            "-vbr", "on",
+            "-compression_level", "5",
+            "-application", "voip",
+            out_path,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        if proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) < 64:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Không thể chuyển đổi tệp media sang OGG/Opus: {(proc.stderr or '')[:240]}",
+            )
+
+        out_dur, _, _ = _probe_media_info(out_path)
+        final_dur = round(out_dur if out_dur > 0 else dur, 2)
+        with open(out_path, "rb") as f:
+            opt_bytes = f.read()
+
+    source_kind = "video" if has_video else "audio"
+    return Response(
+        content=opt_bytes,
+        media_type="audio/ogg",
+        headers={
+            "X-Media-Ext": "ogg",
+            "X-Media-Mime": "audio/ogg",
+            "X-Media-Duration": f"{final_dur:.2f}",
+            "X-Media-Original-Bytes": str(orig_bytes),
+            "X-Media-Optimized-Bytes": str(len(opt_bytes)),
+            "X-Media-Source-Kind": source_kind,
+        },
+    )

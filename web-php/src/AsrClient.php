@@ -74,6 +74,63 @@ final class AsrClient
         return self::postJson($url, $payload, 60);
     }
 
+    public static function optimizeMediaToFile(string $srcPath, string $originalFilename, string $destPath): array
+    {
+        $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/optimize-media';
+        if (!is_file($srcPath) || !function_exists('curl_init')) {
+            return ['ok' => false, 'error' => 'Không tìm thấy tệp media hoặc thiếu cURL.'];
+        }
+        $fp = fopen($destPath, 'wb');
+        if (!$fp) {
+            return ['ok' => false, 'error' => 'Không thể tạo tệp media tối ưu trên đĩa.'];
+        }
+        $headers = [];
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => [
+                'file' => new CURLFile($srcPath, 'application/octet-stream', $originalFilename),
+            ],
+            CURLOPT_FILE => $fp,
+            CURLOPT_TIMEOUT => 110,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headers): int {
+                $parts = explode(':', $line, 2);
+                if (count($parts) === 2) {
+                    $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+                }
+                return strlen($line);
+            },
+        ]);
+        $ok = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        fclose($fp);
+
+        if (!$ok || $code < 200 || $code >= 300 || !is_file($destPath) || filesize($destPath) < 64) {
+            $detail = is_file($destPath) ? (string)@file_get_contents($destPath) : '';
+            @unlink($destPath);
+            $decoded = json_decode($detail, true);
+            $msg = is_array($decoded) && isset($decoded['detail']) ? (string)$decoded['detail'] : ($err ?: "HTTP {$code}");
+            return ['ok' => false, 'error' => $msg];
+        }
+
+        $origBytes = (int)($headers['x-media-original-bytes'] ?? filesize($srcPath));
+        $optBytes = (int)($headers['x-media-optimized-bytes'] ?? filesize($destPath));
+        $savedPct = $origBytes > 0 ? round(max(0.0, (1.0 - ($optBytes / $origBytes)) * 100.0), 1) : 0.0;
+        return [
+            'ok' => true,
+            'ext' => (string)($headers['x-media-ext'] ?? 'ogg'),
+            'mime' => (string)($headers['x-media-mime'] ?? 'audio/ogg'),
+            'duration_sec' => (float)($headers['x-media-duration'] ?? 0.0),
+            'original_bytes' => $origBytes,
+            'optimized_bytes' => $optBytes,
+            'saved_pct' => $savedPct,
+            'source_kind' => (string)($headers['x-media-source-kind'] ?? 'audio'),
+        ];
+    }
+
     public static function enhance(string $filePath, string $originalFilename): array
     {
         $url = rtrim(Config::get('ASR_SERVICE_URL', 'http://127.0.0.1:8001'), '/') . '/enhance';
