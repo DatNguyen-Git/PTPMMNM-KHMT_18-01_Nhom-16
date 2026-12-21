@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, Eye, EyeOff, Mic, Square, SlidersHorizontal, Radio } from "lucide-react";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Copy, Eye, EyeOff, Mic, Square, SlidersHorizontal, Radio, Send } from "lucide-react";
 import { S2TSelect } from "@/components/S2TSelect";
 
 type BgMode = "glass" | "transparent" | "chroma";
@@ -19,20 +19,47 @@ const LANG_LABEL: Record<string, string> = {
 
 export function OverlayPage() {
   const { audioId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const initBg = (searchParams.get("bg") as BgMode) || "glass";
+  const initClean = searchParams.get("clean") === "1";
+  const initSize = Number(searchParams.get("fontSize") || "28") || 28;
   const [preset, setPreset] = useState<Preset>("livestream");
-  const [bgMode, setBgMode] = useState<BgMode>("glass");
-  const [fontSize, setFontSize] = useState(26);
+  const [bgMode, setBgMode] = useState<BgMode>(["glass", "transparent", "chroma"].includes(initBg) ? initBg : "glass");
+  const [fontSize, setFontSize] = useState(Math.max(18, Math.min(54, initSize)));
   const [opacity, setOpacity] = useState(86);
-  const [hideControls, setHideControls] = useState(false);
+  const [hideControls, setHideControls] = useState(initClean);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const [speaker, setSpeaker] = useState("S2T Realtime");
-  const [text, setText] = useState("Đang chờ phụ đề đồng bộ từ S2T (hoặc bấm Thu Live)...");
+  const [text, setText] = useState("Đang chờ phụ đề đồng bộ từ S2T (hoặc bấm Thu Live / Test OBS)...");
   const [translations, setTranslations] = useState<Record<string, string>>({});
   const [liveOn, setLiveOn] = useState(false);
   const [liveLang, setLiveLang] = useState<"vi-VN" | "en-US">("vi-VN");
   const recRef = useRef<any>(null);
+  const lastSeqRef = useRef<number>(0);
 
+  // True OBS CEF transparent html/body background when bgMode === "transparent"
+  useEffect(() => {
+    const prevHtmlBg = document.documentElement.style.background;
+    const prevBodyBg = document.body.style.background;
+    if (bgMode === "transparent") {
+      document.documentElement.style.background = "transparent";
+      document.body.style.background = "transparent";
+    } else if (bgMode === "chroma") {
+      document.documentElement.style.background = "#00b140";
+      document.body.style.background = "#00b140";
+    } else {
+      document.documentElement.style.background = "#090d16";
+      document.body.style.background = "#090d16";
+    }
+    return () => {
+      document.documentElement.style.background = prevHtmlBg;
+      document.body.style.background = prevBodyBg;
+    };
+  }, [bgMode]);
+
+  // 1) Instant same-browser BroadcastChannel sync
   useEffect(() => {
     const ch = new BroadcastChannel("s2t-overlay-sync");
     ch.onmessage = (ev) => {
@@ -46,6 +73,56 @@ export function OverlayPage() {
     };
     return () => ch.close();
   }, [audioId]);
+
+  // 2) Cross-process OBS Studio CEF live relay polling (350ms, works across Chrome -> OBS Browser Source!)
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await fetch("/api.php?action=overlay_state", { cache: "no-store" });
+        const json = await res.json();
+        if (!alive || !json?.ok || !json?.data) return;
+        const d = json.data;
+        if (d.seq && Number(d.seq) === lastSeqRef.current) return;
+        if (audioId && d.audioId && String(d.audioId) !== String(audioId)) return;
+        if (d.seq) lastSeqRef.current = Number(d.seq);
+        if (d.speaker) setSpeaker(String(d.speaker));
+        if (d.text) setText(String(d.text));
+        if (d.translations && typeof d.translations === "object") {
+          setTranslations(d.translations);
+        }
+      } catch {}
+    };
+    poll();
+    const t = window.setInterval(poll, 350);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [audioId]);
+
+  const sendTestObsCaption = async () => {
+    const payload = {
+      audioId: audioId ? Number(audioId) : 0,
+      speaker: "S2T Studio Live",
+      text: "Kiểm thử phụ đề trực tiếp S2T trên OBS Studio — đồng bộ thành công!",
+      translations: { en: "S2T live caption test on OBS Studio — synced cleanly!" },
+    };
+    try {
+      await fetch("/api.php?action=overlay_push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch {}
+  };
+
+  const copyObsUrl = () => {
+    const base = `${window.location.origin}${audioId ? `/overlay/${audioId}` : "/overlay"}?bg=transparent&clean=1&fontSize=${fontSize}`;
+    navigator.clipboard?.writeText(base).catch(() => {});
+    setCopiedUrl(true);
+    window.setTimeout(() => setCopiedUrl(false), 2200);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -152,6 +229,12 @@ export function OverlayPage() {
             <button type="button" onClick={toggleLiveMic} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${liveOn ? "bg-rose-600 text-white" : "bg-cyan-500 text-slate-950"}`}>
               {liveOn ? <Square className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
               {liveOn ? "Dừng" : "Thu Live"}
+            </button>
+            <button type="button" data-testid="s2t-overlay-test-btn" onClick={sendTestObsCaption} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer" title="Gửi 1 dòng phụ đề thử qua máy chủ tới OBS Browser Source">
+              <Send className="h-3 w-3" /> Test OBS
+            </button>
+            <button type="button" onClick={copyObsUrl} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-cyan-500/40 text-cyan-300 hover:bg-slate-800 text-xs font-semibold cursor-pointer" title="Sao chép link trong suốt để dán vào OBS Browser Source">
+              <Copy className="h-3 w-3" /> {copiedUrl ? "Đã copy link OBS!" : "Copy link OBS"}
             </button>
             <button type="button" onClick={() => setHideControls(true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-xs cursor-pointer" title="Nhấn H để ẩn/hiện thanh điều khiển khi quay OBS">
               <EyeOff className="h-3.5 w-3.5" /> Ẩn (H)

@@ -359,14 +359,20 @@ export function AudioDetailView() {
       Object.entries(multiSegs).forEach(([lg, segMap]) => {
         if (segMap[activeIdx]) trMap[lg] = segMap[activeIdx];
       });
-      ch.postMessage({
+      const payload = {
         audioId: rec.id,
         title: rec.title,
         speaker: segments[activeIdx].speaker || "Người nói 1",
         text: segments[activeIdx].text,
         translations: trMap,
-      });
+      };
+      ch.postMessage(payload);
       ch.close();
+      fetch("/api.php?action=overlay_push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
     } catch {}
   }, [rec?.id, activeIdx, segments, translatedSegs, transLang, multiSegs]);
 

@@ -640,6 +640,31 @@ try {
             }
             jsonOut($tr['data']);
 
+        case 'overlay_push':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonOut(['ok' => false, 'error' => 'Method not allowed'], 405);
+            }
+            $in = getInputData();
+            $stateFile = sys_get_temp_dir() . '/s2t_overlay_state.json';
+            $prev = is_file($stateFile) ? json_decode((string)file_get_contents($stateFile), true) : null;
+            $nextSeq = (int)(is_array($prev) ? ($prev['seq'] ?? 0) : 0) + 1;
+            $payload = [
+                'seq' => $nextSeq,
+                'audioId' => (int)($in['audioId'] ?? 0),
+                'speaker' => trim((string)($in['speaker'] ?? 'S2T Realtime')),
+                'text' => trim((string)($in['text'] ?? '')),
+                'translations' => is_array($in['translations'] ?? null) ? $in['translations'] : [],
+                'updatedAt' => time(),
+            ];
+            file_put_contents($stateFile, json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+            jsonOut(['ok' => true, 'data' => $payload]);
+
+        case 'overlay_state':
+            header('Cache-Control: no-store, no-cache, must-revalidate');
+            $stateFile = sys_get_temp_dir() . '/s2t_overlay_state.json';
+            $cur = is_file($stateFile) ? json_decode((string)file_get_contents($stateFile), true) : null;
+            jsonOut(['ok' => true, 'data' => is_array($cur) ? $cur : null]);
+
         case 'save_live_transcript':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 jsonOut(['ok' => false, 'error' => 'Phương thức không hợp lệ.'], 405);
