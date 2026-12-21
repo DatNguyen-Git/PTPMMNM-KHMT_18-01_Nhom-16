@@ -271,9 +271,9 @@ def analyze_transcript(text: str, topics: list[str]) -> dict:
     if not clean:
         return _offline_analyze_vietnamese("", topics)
 
-    # 0) 9Router combo 'j' (primary fast AI router — Meetily/Scriberr structured analysis)
+    # 0) 9Router combo 'j' (primary fast AI router — S2T structured analysis)
     nr_prompt = (
-        'Phân tích lời chép sau theo chuẩn báo cáo thông minh (Meetily/Scriberr) và trả về DUY NHẤT JSON hợp lệ gồm 5 khóa: '
+        'Phân tích lời chép sau theo chuẩn báo cáo S2T Studio và trả về DUY NHẤT JSON hợp lệ gồm 5 khóa: '
         '{"summary": "tóm tắt tổng quan 2-3 câu súc tích bằng tiếng Việt tự nhiên", '
         '"key_points": ["2 đến 4 ý chính quan trọng nhất bằng tiếng Việt"], '
         '"action_items": ["1 đến 3 ghi nhớ hoặc hành động cần làm (nếu không có thì để mảng rỗng)"], '
@@ -542,7 +542,7 @@ def analyze_with_config(
 
     if prov in ("9router", "auto") and _ninerouter_enabled(key if prov == "9router" else ""):
         nr_prompt = (
-            'Phân tích lời chép sau theo chuẩn báo cáo thông minh (Meetily/Scriberr) và trả về DUY NHẤT JSON hợp lệ gồm 5 khóa: '
+            'Phân tích lời chép sau theo chuẩn báo cáo S2T Studio và trả về DUY NHẤT JSON hợp lệ gồm 5 khóa: '
             '{"summary": "tóm tắt tổng quan 2-3 câu súc tích bằng tiếng Việt tự nhiên", '
             '"key_points": ["2 đến 4 ý chính quan trọng nhất bằng tiếng Việt"], '
             '"action_items": ["1 đến 3 ghi nhớ hoặc hành động cần làm (nếu không có thì để mảng rỗng)"], '
