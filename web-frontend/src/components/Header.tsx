@@ -173,7 +173,7 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 				{/* Left side - Logo navigates home */}
 				<S2TLogo onClick={handleHomeClick} />
 
-				{/* Center - Studio Navigation Pills (Vercel/Linear/Otter pattern) */}
+				{/* Center - S2T Studio Navigation Pills */}
 				<nav
 					data-testid="s2t-header-nav"
 					aria-label="Điều hướng chính S2T"
