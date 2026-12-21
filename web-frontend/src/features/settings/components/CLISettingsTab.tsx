@@ -78,7 +78,7 @@ export function CLISettingsTab() {
                         Link the CLI to your account. This will open your browser for approval.
                     </p>
                     <div className="bg-[var(--bg-card)] rounded p-3 font-mono text-sm text-[var(--text-primary)] border border-[var(--border-subtle)]">
-                        scriberr login
+                        s2t-cli login
                     </div>
                 </div>
 
@@ -90,7 +90,7 @@ export function CLISettingsTab() {
                         Start watching a directory for new audio files.
                     </p>
                     <div className="bg-[var(--bg-card)] rounded p-3 font-mono text-sm text-[var(--text-primary)] border border-[var(--border-subtle)]">
-                        scriberr watch ~/Recordings
+                        s2t-cli watch ~/Recordings
                     </div>
                 </div>
 
@@ -102,8 +102,8 @@ export function CLISettingsTab() {
                         Install as a background service to keep watching after restart.
                     </p>
                     <div className="bg-[var(--bg-card)] rounded p-3 font-mono text-sm text-[var(--text-primary)] border border-[var(--border-subtle)]">
-                        sudo scriberr install ~/Recordings<br />
-                        sudo scriberr start
+                        sudo s2t-cli install ~/Recordings<br />
+                        sudo s2t-cli start
                     </div>
                 </div>
             </div>
