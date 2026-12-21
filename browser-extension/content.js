@@ -16,6 +16,21 @@
   let s2tServer = "http://127.0.0.1:8000";
   let liveLines = [];
   let isTabRecording = false;
+  let directMode = false; // true when capturing directly via video.captureStream() or getDisplayMedia() inside content.js
+  let directCtx = null;
+  let directProc = null;
+  let directStream = null;
+  let directRec = null;
+  let directChunks = [];
+  let dPcmBufs = [];
+  let dPcmSamples = 0;
+  let dOverlapTail = new Float32Array(0);
+  let dSpeechSamples = 0;
+  let dSilenceBlocks = 0;
+  let dChunkStartAt = 0;
+  let dInFlight = false;
+  let dPrompt = "";
+  let dPrevTail = "";
   let activeLang = "auto";
   let detectedLang = "";
   let mediaExpanded = false;
@@ -152,7 +167,7 @@
     "padding:8px 14px;background:#050914;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;font-size:11px;"
   );
   const footerLeft = el("span", "color:#94a3b8;", "Auto ngôn ngữ · Sliding Window · Tự cuộn");
-  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v6.8");
+  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v6.9");
   footer.append(footerLeft, footerRight);
 
   panel.append(hdr, bar, streamsWrap, liveBox, footer);
@@ -319,16 +334,246 @@
     streamsWrap.style.display = mediaExpanded ? "block" : "none";
   });
 
-  recBtn.addEventListener("click", () => {
+  // Direct in-page 16kHz PCM16 WAV streaming capture (video.captureStream() for YouTube/Media -> zero popup, zero mic!)
+  const D_SR = 16000;
+  const D_OVERLAP = Math.round(D_SR * 0.55);
+
+  function dDownsample(f32, inRate) {
+    if (inRate === D_SR) return new Float32Array(f32);
+    const ratio = inRate / D_SR;
+    const len = Math.max(1, Math.round(f32.length / ratio));
+    const out = new Float32Array(len);
+    let pos = 0;
+    for (let i = 0; i < len; i++) {
+      const next = Math.min(f32.length, Math.round((i + 1) * ratio));
+      let s = 0, c = 0;
+      for (let j = pos; j < next; j++) { s += f32[j]; c++; }
+      out[i] = c > 0 ? s / c : 0;
+      pos = next;
+    }
+    return out;
+  }
+
+  function dEncodeWavB64(samples) {
+    const buf = new ArrayBuffer(44 + samples.length * 2);
+    const v = new DataView(buf);
+    const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    ws(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true);
+    ws(8, "WAVE"); ws(12, "fmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, D_SR, true); v.setUint32(28, D_SR * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    ws(36, "data"); v.setUint32(40, samples.length * 2, true);
+    let off = 44;
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      off += 2;
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  function dFlushChunk() {
+    if (dInFlight || !directMode) return;
+    if (dPcmSamples < D_SR * 0.7 || dSpeechSamples < D_SR * 0.2) {
+      if (dPcmSamples >= D_SR * 4.0) {
+        dPcmBufs = []; dPcmSamples = 0; dSpeechSamples = 0; dSilenceBlocks = 0; dChunkStartAt = Date.now();
+      }
+      return;
+    }
+    const capEnd = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    const capStart = Math.max(0, Math.min(capEnd - 1, Math.round((dChunkStartAt - startedAt) / 1000)));
+    const fresh = new Float32Array(dPcmSamples);
+    let p = 0;
+    for (const a of dPcmBufs) { fresh.set(a, p); p += a.length; }
+    const combined = new Float32Array(dOverlapTail.length + fresh.length);
+    combined.set(dOverlapTail, 0);
+    combined.set(fresh, dOverlapTail.length);
+    dOverlapTail = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
+    dPcmBufs = []; dPcmSamples = 0; dSpeechSamples = 0; dSilenceBlocks = 0; dChunkStartAt = Date.now();
+
+    dInFlight = true;
+    const wavB64 = dEncodeWavB64(combined);
+    chrome.runtime.sendMessage(
+      { type: "S2T_LIVE_CHUNK", server: s2tServer, wavB64, language: activeLang, prompt: dPrompt, prev_tail: dPrevTail },
+      (json) => {
+        dInFlight = false;
+        const txt = String(json?.text || "").trim();
+        if (json?.ok && txt && !txt.includes("đã được nhận dạng thành công")) {
+          dPrompt = (dPrompt + " " + txt).trim().slice(-180);
+          dPrevTail = txt.split(/\s+/).slice(-8).join(" ");
+          const line = {
+            start: capStart,
+            end: capEnd,
+            speaker: "Người nói 1",
+            text: txt,
+            detected_language: json.detected_language || "",
+            latency_ms: json.latency_ms || 0,
+          };
+          liveLines.push(line);
+          if (line.detected_language) {
+            detectedLang = String(line.detected_language);
+            if (activeLang === "auto") langToggle.textContent = `AUTO · ${detectedLang.toUpperCase()}`;
+          }
+          statusLbl.textContent = line.latency_ms ? `${line.latency_ms}ms · ${liveLines.length} dòng` : `${liveLines.length} dòng`;
+          renderLiveLines();
+        }
+        if (directMode && dPcmSamples >= D_SR * 2.0 && dSpeechSamples >= D_SR * 0.2) {
+          dFlushChunk();
+        }
+      }
+    );
+  }
+
+  async function startDirectMediaCapture() {
+    let stream = null;
+    // Tier 1: Capture playing <video>/<audio> element directly (YouTube, movies, audio players — 0 popup, 0 mic!)
+    const mediaNodes = Array.from(document.querySelectorAll("video, audio"));
+    const playingNode = mediaNodes.find((n) => !n.paused && !n.ended && n.readyState >= 2) || mediaNodes.find((n) => n.readyState >= 1);
+    if (playingNode && typeof (playingNode.captureStream || playingNode.mozCaptureStream) === "function") {
+      try {
+        const cap = playingNode.captureStream ? playingNode.captureStream() : playingNode.mozCaptureStream();
+        const aTracks = cap.getAudioTracks();
+        if (aTracks.length > 0) {
+          stream = new MediaStream(aTracks);
+        }
+      } catch {}
+    }
+    // Tier 2: Tab audio picker fallback (for WebRTC Meet/Discord where audio isn't in <video>)
+    if (!stream && navigator.mediaDevices?.getDisplayMedia) {
+      try {
+        const disp = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+        const aTracks = disp.getAudioTracks();
+        if (aTracks.length > 0) {
+          stream = new MediaStream(aTracks);
+          disp.getVideoTracks().forEach((t) => t.stop());
+        } else {
+          disp.getTracks().forEach((t) => t.stop());
+        }
+      } catch {}
+    }
+    if (!stream) return false;
+
+    directStream = stream;
+    directMode = true;
+    directChunks = [];
+    dPcmBufs = []; dPcmSamples = 0; dOverlapTail = new Float32Array(0);
+    dSpeechSamples = 0; dSilenceBlocks = 0; dPrompt = ""; dPrevTail = "";
+    startedAt = Date.now();
+    dChunkStartAt = startedAt;
+
+    directCtx = new AudioContext();
+    const src = directCtx.createMediaStreamSource(stream);
+    directProc = directCtx.createScriptProcessor(4096, 1, 1);
+    const silent = directCtx.createGain();
+    silent.gain.value = 0;
+    src.connect(directProc);
+    directProc.connect(silent);
+    silent.connect(directCtx.destination);
+    const inRate = directCtx.sampleRate || 48000;
+
+    directProc.onaudioprocess = (ev) => {
+      if (!directMode) return;
+      const inp = ev.inputBuffer.getChannelData(0);
+      let sq = 0;
+      for (let i = 0; i < inp.length; i++) sq += inp[i] * inp[i];
+      const rms = Math.sqrt(sq / inp.length);
+      const ds = dDownsample(inp, inRate);
+      if (dPcmSamples === 0) dChunkStartAt = Date.now();
+      dPcmBufs.push(ds);
+      dPcmSamples += ds.length;
+      if (rms >= 0.006) { dSpeechSamples += ds.length; dSilenceBlocks = 0; }
+      else { dSilenceBlocks++; }
+      if (dPcmSamples > D_SR * 7.0 && dPcmBufs.length > 4) {
+        const drop = dPcmBufs.shift();
+        dPcmSamples -= drop.length;
+      }
+      const dur = dPcmSamples / D_SR;
+      if (!dInFlight && ((dur >= 2.0 && dSilenceBlocks >= 5 && dSpeechSamples > 0) || dur >= 4.0)) {
+        dFlushChunk();
+      }
+    };
+
+    try {
+      directRec = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      directRec.ondataavailable = (e) => { if (e.data.size > 0) directChunks.push(e.data); };
+      directRec.start(1000);
+    } catch {}
+
+    setRecButtonState(true);
+    statusLbl.textContent = "Đang nghe trực tiếp video/tab (16kHz)...";
+    renderLiveLines();
+    return true;
+  }
+
+  async function stopDirectMediaCapture(saveToDb) {
+    directMode = false;
+    if (directProc) { try { directProc.disconnect(); } catch {} directProc = null; }
+    if (directCtx) { try { await directCtx.close(); } catch {} directCtx = null; }
+    let fullBlob = null;
+    if (directRec && directRec.state !== "inactive") {
+      fullBlob = await new Promise((resolve) => {
+        directRec.onstop = () => resolve(new Blob(directChunks, { type: "audio/webm" }));
+        try { directRec.stop(); } catch { resolve(null); }
+      });
+    }
+    directRec = null;
+    if (directStream) { directStream.getTracks().forEach((t) => t.stop()); directStream = null; }
+    setRecButtonState(false);
+
+    if (!saveToDb) return null;
+    if (fullBlob && fullBlob.size > 2000) {
+      const b64 = await new Promise((resolve) => {
+        const rd = new FileReader();
+        rd.onloadend = () => resolve(String(rd.result || "").split(",")[1] || "");
+        rd.readAsDataURL(fullBlob);
+      });
+      return await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          { type: "S2T_UPLOAD_CALL", server: s2tServer, audioB64: b64, mimeType: "audio/webm", title: document.title.slice(0, 70), source_info: `Extension (${location.hostname}): ${location.href}` },
+          (res) => resolve(res?.data?.data?.id || null)
+        );
+      });
+    }
+    if (liveLines.length > 0) {
+      return await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          {
+            type: "S2T_SAVE_TRANSCRIPT",
+            server: s2tServer,
+            payload: { title: document.title.slice(0, 70), transcript: liveLines.map((l) => l.text).join(" "), segments: liveLines, source_info: `Extension (${location.hostname}): ${location.href}` },
+          },
+          (res) => resolve(res?.data?.data?.id || null)
+        );
+      });
+    }
+    return null;
+  }
+
+  recBtn.addEventListener("click", async () => {
     if (isTabRecording) {
       statusLbl.textContent = "Đang lưu vào DB S2T...";
-      chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
-        setRecButtonState(false);
-        statusLbl.textContent = res?.savedId ? `Đã lưu #${res.savedId}` : "Đã dừng";
-      });
+      if (directMode) {
+        const savedId = await stopDirectMediaCapture(true);
+        statusLbl.textContent = savedId ? `Đã lưu #${savedId}` : "Đã dừng";
+      } else {
+        chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
+          setRecButtonState(false);
+          statusLbl.textContent = res?.savedId ? `Đã lưu #${res.savedId}` : "Đã dừng";
+        });
+      }
     } else {
       statusLbl.textContent = "Đang kết nối âm thanh tab...";
       startedAt = Date.now();
+      // Try direct <video>/<audio> captureStream() first (instant, zero mic prompt, works directly from floating window!)
+      const okDirect = await startDirectMediaCapture();
+      if (okDirect) return;
       chrome.runtime.sendMessage(
         { type: "S2T_START_TAB_LIVE", server: s2tServer, lang: activeLang, title: document.title.slice(0, 70) },
         (res) => {
@@ -336,6 +581,7 @@
             setRecButtonState(true);
             renderLiveLines();
           } else {
+            setRecButtonState(false);
             statusLbl.textContent = "Hãy bấm icon S2T trên thanh Chrome";
           }
         }
@@ -347,16 +593,22 @@
     window.open(`${s2tServer}/?import_url=${encodeURIComponent(location.href)}&title=${encodeURIComponent(document.title)}`, "_blank");
   });
 
-  closeBtn.addEventListener("click", () => {
+  closeBtn.addEventListener("click", async () => {
     if (isTabRecording) {
       statusLbl.textContent = "Đang lưu vào DB S2T...";
-      chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
-        setRecButtonState(false);
+      if (directMode) {
+        const savedId = await stopDirectMediaCapture(true);
         panel.style.display = "none";
-        if (res?.savedId) {
-          window.open(`${s2tServer}/audio/${res.savedId}`, "_blank");
-        }
-      });
+        if (savedId) window.open(`${s2tServer}/audio/${savedId}`, "_blank");
+      } else {
+        chrome.runtime.sendMessage({ type: "S2T_STOP_TAB_LIVE", saveToDb: true }, (res) => {
+          setRecButtonState(false);
+          panel.style.display = "none";
+          if (res?.savedId) {
+            window.open(`${s2tServer}/audio/${res.savedId}`, "_blank");
+          }
+        });
+      }
     } else {
       panel.style.display = "none";
     }
