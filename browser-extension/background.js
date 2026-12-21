@@ -173,7 +173,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       fd.append("audio", new File([blob], `stream_${Date.now()}.wav`, { type: "audio/wav" }));
       fetch(`${server}/api.php?action=live_chunk`, { method: "POST", body: fd })
         .then((r) => r.json())
-        .then((data) => sendResponse(data))
+        .then((data) => {
+          if (data?.ok && data?.text) {
+            fetch(`${server}/api.php?action=overlay_push`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ audioId: 0, speaker: "S2T Extension Live", text: String(data.text), translations: {} }),
+            }).catch(() => {});
+          }
+          sendResponse(data);
+        })
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
     } catch (err) {
       sendResponse({ ok: false, error: String(err) });
