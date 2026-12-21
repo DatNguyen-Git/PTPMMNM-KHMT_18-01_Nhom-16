@@ -16,4 +16,4 @@ COPY . /var/www/html
 COPY --from=frontend-builder /frontend/dist /var/www/html/web-php/public/app
 RUN mkdir -p /var/www/html/storage/audio
 EXPOSE 8000
-CMD ["php", "-S", "0.0.0.0:8000", "-t", "/var/www/html/web-php/public", "/var/www/html/web-php/public/router.php"]
+CMD ["php", "-d", "upload_max_filesize=200M", "-d", "post_max_size=210M", "-d", "memory_limit=512M", "-S", "0.0.0.0:8000", "-t", "/var/www/html/web-php/public", "/var/www/html/web-php/public/router.php"]

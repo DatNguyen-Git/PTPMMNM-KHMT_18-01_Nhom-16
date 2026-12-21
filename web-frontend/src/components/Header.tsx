@@ -136,13 +136,11 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 	const handleVideoFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
 		const files = event.target.files;
 		if (files && files.length > 0) {
-			// Filter to only video files
-			const videoFiles = Array.from(files).filter(file => file.type.startsWith("video/"));
+			// Accept any video format (including .mkv, .avi, .wmv, .flv, .ts where browser MIME may be empty)
+			const videoFiles = Array.from(files).filter(file => isVideoFile(file));
 			if (videoFiles.length > 0) {
-				// Pass video files with type marker
 				const filesWithType: FileWithType[] = videoFiles.map(file => ({ file, isVideo: true }));
 				effectiveFileSelect(filesWithType.length === 1 ? filesWithType[0] : filesWithType);
-				// Reset the input so the same files can be selected again
 				event.target.value = "";
 			}
 		}
@@ -361,21 +359,21 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 					{/* Theme Switcher (icon-only) */}
 					<ThemeSwitcher />
 
-					{/* Hidden file input */}
+					{/* Hidden file input (any audio format -> auto-converted to lightweight OGG/Opus) */}
 					<input
 						ref={fileInputRef}
 						type="file"
-						accept="audio/*"
+						accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.oga,.opus,.wma,.amr,.aiff,.aif,.caf,.ac3,.webm"
 						multiple
 						onChange={handleFileChange}
 						className="hidden"
 					/>
 
-					{/* Hidden video file input */}
+					{/* Hidden video file input (any video format -> auto-extracted to lightweight OGG/Opus) */}
 					<input
 						ref={videoFileInputRef}
 						type="file"
-						accept="video/*"
+						accept="video/*,.mp4,.mov,.mkv,.avi,.wmv,.flv,.webm,.ts,.m2ts,.3gp,.mpg,.mpeg,.m4v,.ogv,.asf"
 						multiple
 						onChange={handleVideoFileChange}
 						className="hidden"

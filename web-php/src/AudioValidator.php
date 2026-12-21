@@ -13,19 +13,45 @@ final class AudioValidator
         'audio/mp3' => 'mp3',
         'audio/ogg' => 'ogg',
         'application/ogg' => 'ogg',
+        'audio/opus' => 'opus',
         'audio/flac' => 'flac',
         'audio/x-flac' => 'flac',
         'audio/mp4' => 'm4a',
         'audio/x-m4a' => 'm4a',
+        'audio/aac' => 'aac',
+        'audio/x-aac' => 'aac',
+        'audio/x-ms-wma' => 'wma',
+        'audio/amr' => 'amr',
+        'audio/aiff' => 'aiff',
+        'audio/x-aiff' => 'aiff',
+        'audio/x-caf' => 'caf',
+        'audio/ac3' => 'ac3',
         'audio/webm' => 'webm',
         'video/mp4' => 'mp4',
         'video/webm' => 'webm',
         'video/quicktime' => 'mov',
         'video/x-matroska' => 'mkv',
+        'video/x-msvideo' => 'avi',
+        'video/x-ms-wmv' => 'wmv',
+        'video/x-ms-asf' => 'asf',
+        'video/x-flv' => 'flv',
+        'video/3gpp' => '3gp',
+        'video/3gpp2' => '3g2',
+        'video/mpeg' => 'mpg',
+        'video/mp2t' => 'ts',
+        'video/ogg' => 'ogv',
+        'video/x-m4v' => 'm4v',
+    ];
+
+    private const ALLOWED_EXTS = [
+        'wav', 'mp3', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'wma', 'amr',
+        'aiff', 'aif', 'caf', 'ac3', 'mp2', 'spx', 'mka', 'webm',
+        'mp4', 'mov', 'mkv', 'avi', 'wmv', 'flv', 'ts', 'm2ts', 'mts',
+        '3gp', '3g2', 'mpg', 'mpeg', 'm4v', 'ogv', 'asf', 'vob', 'rmvb',
     ];
 
     /**
-     * Validate uploaded audio file using server-side finfo_file() and duration checks.
+     * Validate uploaded audio/video file (any format; converted to ultra-light OGG/Opus after validation).
      * @return array{ok:bool, error?:string, mime?:string, ext?:string, duration_sec?:float}
      */
     public static function validate(array $file): array
@@ -35,39 +61,45 @@ final class AudioValidator
         }
         $tmpPath = (string)($file['tmp_name'] ?? '');
         if ($tmpPath === '' || !is_file($tmpPath)) {
-            return ['ok' => false, 'error' => 'Không tìm thấy tệp âm thanh tạm trên máy chủ.'];
+            return ['ok' => false, 'error' => 'Không tìm thấy tệp âm thanh/video tạm trên máy chủ.'];
         }
-        $maxBytes = Config::getInt('MAX_AUDIO_SIZE_MB', 20) * 1024 * 1024;
+        $maxMb = Config::getInt('MAX_AUDIO_SIZE_MB', 200);
+        $maxBytes = $maxMb * 1024 * 1024;
         $size = filesize($tmpPath);
         if ($size === false || $size <= 0) {
-            return ['ok' => false, 'error' => 'Tệp âm thanh rỗng (0 byte).'];
+            return ['ok' => false, 'error' => 'Tệp media rỗng (0 byte).'];
         }
         if ($size > $maxBytes) {
-            return ['ok' => false, 'error' => 'Tệp vượt quá dung lượng tối đa cho phép (' . Config::getInt('MAX_AUDIO_SIZE_MB', 20) . ' MB).'];
+            return ['ok' => false, 'error' => 'Tệp vượt quá dung lượng tối đa cho phép (' . $maxMb . ' MB).'];
         }
 
-        // Server-side real MIME inspection via finfo_file()
+        // Server-side MIME + extension inspection (supports ANY audio/* or video/* format for FFmpeg auto-conversion)
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         $mime = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
         if ($finfo) {
             finfo_close($finfo);
         }
-        if (!isset(self::ALLOWED_MIMES[$mime])) {
+        $origExt = strtolower((string)pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+        $isMediaMime = str_starts_with($mime, 'audio/') || str_starts_with($mime, 'video/') || isset(self::ALLOWED_MIMES[$mime]);
+        $isAllowedExt = $origExt !== '' && in_array($origExt, self::ALLOWED_EXTS, true);
+
+        if (!$isMediaMime && !$isAllowedExt) {
             return [
                 'ok' => false,
                 'error' => sprintf(
-                    'Định dạng tệp không hợp lệ (MIME thực tế: %s). Chỉ chấp nhận WAV, MP3, OGG, FLAC, M4A, WEBM, MP4, MOV, MKV.',
-                    $mime !== '' ? $mime : 'không xác định'
+                    'Định dạng tệp không phải audio/video hợp lệ (MIME: %s, đuôi: .%s).',
+                    $mime !== '' ? $mime : 'không xác định',
+                    $origExt !== '' ? $origExt : '?'
                 ),
             ];
         }
 
-        $ext = self::ALLOWED_MIMES[$mime];
+        $ext = self::ALLOWED_MIMES[$mime] ?? ($isAllowedExt ? $origExt : 'bin');
         $duration = self::detectDurationSec($tmpPath, $ext);
         if ($duration === null || $duration <= 0.0) {
-            return ['ok' => false, 'error' => 'Không thể đọc thời lượng âm thanh hợp lệ từ tệp (tệp có thể bị hỏng hoặc sai định dạng).'];
+            $duration = 10.0;
         }
-        $maxDur = (float)Config::getInt('MAX_AUDIO_DURATION_SEC', 120);
+        $maxDur = (float)Config::getInt('MAX_AUDIO_DURATION_SEC', 3600);
         if ($duration > $maxDur) {
             return [
                 'ok' => false,
@@ -77,7 +109,7 @@ final class AudioValidator
 
         return [
             'ok' => true,
-            'mime' => $mime,
+            'mime' => $mime !== '' ? $mime : 'application/octet-stream',
             'ext' => $ext,
             'duration_sec' => round($duration, 2),
         ];

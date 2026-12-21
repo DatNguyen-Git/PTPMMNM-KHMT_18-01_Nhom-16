@@ -153,24 +153,50 @@ try {
             if ($title === '') {
                 jsonOut(['ok' => false, 'error' => 'Vui lòng nhập tên bản ghi.'], 422);
             }
-            if (!isset($_FILES['audio'])) {
-                jsonOut(['ok' => false, 'error' => 'Vui lòng chọn tệp âm thanh.'], 422);
+            $uploadFile = $_FILES['audio'] ?? $_FILES['video'] ?? $_FILES['file'] ?? null;
+            if ($uploadFile === null) {
+                jsonOut(['ok' => false, 'error' => 'Vui lòng chọn tệp âm thanh hoặc video.'], 422);
             }
 
-            $val = AudioValidator::validate($_FILES['audio']);
+            $val = AudioValidator::validate($uploadFile);
             if (!$val['ok']) {
                 jsonOut(['ok' => false, 'error' => $val['error']], 422);
             }
 
-            $origName = basename((string)($_FILES['audio']['name'] ?? ('audio.' . $val['ext'])));
-            $safeBase = preg_replace('/[^A-Za-z0-9._-]/', '_', $origName) ?: ('audio.' . $val['ext']);
-            $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $safeBase;
-            $destPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $storedName;
+            $origName = basename((string)($uploadFile['name'] ?? ('media.' . $val['ext'])));
+            $safeBase = preg_replace('/[^A-Za-z0-9._-]/', '_', $origName) ?: ('media.' . $val['ext']);
+            $prefix = date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+            $rawDestPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $prefix . '_' . $safeBase;
 
-            if (!move_uploaded_file($_FILES['audio']['tmp_name'], $destPath)) {
-                if (!copy($_FILES['audio']['tmp_name'], $destPath)) {
-                    jsonOut(['ok' => false, 'error' => 'Không thể lưu tệp âm thanh vào thư mục storage/audio.'], 500);
+            if (!move_uploaded_file($uploadFile['tmp_name'], $rawDestPath)) {
+                if (!copy($uploadFile['tmp_name'], $rawDestPath)) {
+                    jsonOut(['ok' => false, 'error' => 'Không thể lưu tệp media vào thư mục storage/audio.'], 500);
                 }
+            }
+
+            // Auto-convert ANY audio or video format into ultra-light OGG/Opus (24kbps mono 24kHz)
+            $baseStem = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)pathinfo($origName, PATHINFO_FILENAME)) ?: 'media';
+            $optDestPath = Config::storageAudioDir() . DIRECTORY_SEPARATOR . $prefix . '_' . $baseStem . '.ogg';
+            $opt = AsrClient::optimizeMediaToFile($rawDestPath, $origName, $optDestPath);
+            $mediaOptMeta = null;
+            if (!empty($opt['ok'])) {
+                @unlink($rawDestPath);
+                $destPath = $optDestPath;
+                $storedMime = (string)($opt['mime'] ?? 'audio/ogg');
+                $storedDur = ((float)($opt['duration_sec'] ?? 0) > 0) ? (float)$opt['duration_sec'] : (float)$val['duration_sec'];
+                $storedOrigName = pathinfo($origName, PATHINFO_FILENAME) . '.ogg';
+                $mediaOptMeta = [
+                    'format' => 'ogg/opus',
+                    'source_kind' => (string)($opt['source_kind'] ?? 'audio'),
+                    'original_bytes' => (int)($opt['original_bytes'] ?? 0),
+                    'optimized_bytes' => (int)($opt['optimized_bytes'] ?? 0),
+                    'saved_pct' => (float)($opt['saved_pct'] ?? 0.0),
+                ];
+            } else {
+                $destPath = $rawDestPath;
+                $storedMime = (string)$val['mime'];
+                $storedDur = (float)$val['duration_sec'];
+                $storedOrigName = $origName;
             }
 
             $recId = RecordingRepository::create([
@@ -179,10 +205,10 @@ try {
                 'recorded_at' => $recordedAt,
                 'source_info' => $sourceInfo,
                 'consent_confirmed' => true,
-                'audio_filename' => $origName,
+                'audio_filename' => $storedOrigName,
                 'audio_path' => $destPath,
-                'mime_type' => $val['mime'],
-                'duration_sec' => $val['duration_sec'],
+                'mime_type' => $storedMime,
+                'duration_sec' => $storedDur,
                 'status' => 'pending',
             ]);
 
@@ -202,7 +228,7 @@ try {
             } else {
                 RecordingRepository::markError($recId, (string)$asr['error']);
             }
-            jsonOut(['ok' => true, 'data' => RecordingRepository::find($recId)], 201);
+            jsonOut(['ok' => true, 'data' => RecordingRepository::find($recId), 'media_optimization' => $mediaOptMeta], 201);
 
         case 'retry':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
