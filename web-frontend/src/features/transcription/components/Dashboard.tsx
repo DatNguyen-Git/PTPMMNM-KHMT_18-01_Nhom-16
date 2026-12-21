@@ -584,7 +584,7 @@ export function Dashboard() {
           )}
         </section>
 
-        {/* RECORDINGS GRID / LIST (Rich Speakr + Scriberr Cards) */}
+        {/* RECORDINGS GRID / LIST (S2T Studio Cards) */}
         <section>
           {loading ? (
             <div className="text-center py-14 text-muted-foreground text-sm">Đang tải thư viện ghi âm S2T...</div>
