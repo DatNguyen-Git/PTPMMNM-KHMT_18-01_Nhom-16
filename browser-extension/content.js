@@ -43,6 +43,7 @@
       kind: speakerKind, // "tab" | "mic"
       bufs: [],
       samples: 0,
+      newSamplesSinceFlush: 0,
       overlap: new Float32Array(0),
       speechSamples: 0,
       silenceBlocks: 0,
@@ -50,10 +51,15 @@
       inFlight: false,
       prompt: "",
       prevTail: "",
+      draftText: "",
+      shownWords: 0,
+      draftSpeaker: speakerKind === "mic" ? "Bạn (Mic)" : "Đối phương",
+      draftStart: 0,
     };
   }
   let tabCh = makeChannelState("tab");
   let micCh = makeChannelState("mic");
+  let draftAnimTimer = null;
 
   try {
     chrome.storage?.local?.get(["s2tServer"], (d) => {
@@ -242,8 +248,8 @@
     "div",
     "padding:8px 14px;background:#050914;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;font-size:11px;"
   );
-  const footerLeft = el("span", "color:#94a3b8;", "Dual-Stream · Auto ngôn ngữ · Tự cuộn");
-  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.0");
+  const footerLeft = el("span", "color:#94a3b8;", "In từng chữ kiểu YouTube · Tự ghép câu");
+  const footerRight = el("span", "color:#22d3ee;font-weight:800;", "S2T v7.1");
   footer.append(footerLeft, footerRight);
 
   panel.append(hdr, bar, statusStrip, streamsWrap, liveBox, footer);
@@ -287,12 +293,13 @@
 
   function renderLiveLines() {
     liveBox.replaceChildren();
-    if (liveLines.length === 0) {
+    const activeDrafts = [tabCh, micCh].filter((c) => (c.draftText || "").trim().length > 0);
+    if (liveLines.length === 0 && activeDrafts.length === 0) {
       const emptyCard = el(
         "div",
         "padding:14px;border-radius:12px;background:#0e1526;border:1px solid #1e293b;color:#94a3b8;font-size:13px;line-height:1.5;",
         isTabRecording
-          ? "Đang thu âm trực tiếp từ tab hiện tại (16kHz Sliding Window). Lời thoại sẽ tự động xuất hiện kèm tên người nói..."
+          ? "Đang thu âm trực tiếp từ tab hiện tại (16kHz). Chữ sẽ in trực tiếp từng từ kiểu phụ đề YouTube và tự ghép thành câu..."
           : "Bấm 'Thu âm Tab' để bắt thẳng âm thanh YouTube / Meet / Discord. Bật thêm '+ Mic (Bạn)' khi họp để tự tách giọng Bạn vs Đối phương."
       );
       liveBox.appendChild(emptyCard);
@@ -300,7 +307,7 @@
     }
 
     liveLines.slice(-45).forEach((l, idx, arr) => {
-      const isLast = idx === arr.length - 1;
+      const isLast = idx === arr.length - 1 && activeDrafts.length === 0;
       const isMe = l.channel === "mic";
       const card = el(
         "div",
@@ -344,7 +351,98 @@
       }
       liveBox.appendChild(card);
     });
+
+    // Live YouTube-style word-by-word Draft Card (uncommitted words with cyan cursor)
+    activeDrafts.forEach((ch) => {
+      const words = ch.draftText.trim().split(/\s+/);
+      const visCount = Math.max(1, Math.min(words.length, ch.shownWords || words.length));
+      const visibleStr = words.slice(0, visCount).join(" ");
+      const isMe = ch.kind === "mic";
+      const dCard = el(
+        "div",
+        `padding:11px 13px;border-radius:12px;background:${
+          isMe ? "rgba(46,16,101,.62)" : "rgba(8,32,50,.94)"
+        };border:1px dashed ${isMe ? "#a78bfa" : "#22d3ee"};box-shadow:0 0 18px rgba(34,211,238,.18);`
+      );
+      const topRow = el("div", "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;");
+      const spkPill = el(
+        "span",
+        `display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:${
+          isMe ? "rgba(139,92,246,.22)" : "rgba(6,182,212,.18)"
+        };border:1px solid ${isMe ? "#a78bfa" : "#22d3ee"};color:${isMe ? "#e9d5ff" : "#67e8f9"};font-size:11px;font-weight:700;`,
+        `• ${ch.draftSpeaker} · Đang nói`
+      );
+      const tsText = el("span", "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#38bdf8;", `${fmtSec(ch.draftStart)} - live`);
+      topRow.append(spkPill, tsText);
+
+      const body = el("div", "font-size:14.5px;line-height:1.52;color:#ffffff;font-weight:500;");
+      body.appendChild(document.createTextNode(visibleStr + " "));
+      body.appendChild(el("span", "display:inline-block;width:7px;height:14px;background:#22d3ee;vertical-align:middle;border-radius:2px;opacity:.9;"));
+      dCard.append(topRow, body);
+      liveBox.appendChild(dCard);
+    });
+
     liveBox.scrollTop = liveBox.scrollHeight;
+  }
+
+  function stepWordStreamAnimation() {
+    let needMore = false;
+    for (const ch of [tabCh, micCh]) {
+      const total = ch.draftText ? ch.draftText.trim().split(/\s+/).length : 0;
+      if (total > 0 && ch.shownWords < total) {
+        ch.shownWords += 1;
+        needMore = true;
+      }
+    }
+    if (needMore) {
+      renderLiveLines();
+    } else if (draftAnimTimer) {
+      clearInterval(draftAnimTimer);
+      draftAnimTimer = null;
+    }
+  }
+
+  function kickWordAnimation(ch, newText) {
+    const clean = (newText || "").trim();
+    const prevWords = ch.draftText ? ch.draftText.trim().split(/\s+/) : [];
+    const nextWords = clean ? clean.split(/\s+/) : [];
+    // Keep already-revealed prefix words intact; animate ONLY newly arrived words word-by-word!
+    let common = 0;
+    while (common < prevWords.length && common < nextWords.length && prevWords[common].toLowerCase() === nextWords[common].toLowerCase()) {
+      common++;
+    }
+    ch.draftText = clean;
+    ch.shownWords = Math.min(nextWords.length, Math.max(common, ch.shownWords > 0 ? Math.min(ch.shownWords, common) : 0));
+    if (ch.shownWords < nextWords.length) ch.shownWords = Math.min(nextWords.length, ch.shownWords + 1);
+    renderLiveLines();
+    if (!draftAnimTimer && ch.shownWords < nextWords.length) {
+      draftAnimTimer = setInterval(stepWordStreamAnimation, 55);
+    }
+  }
+
+  function commitDraftAsSentence(ch, finalSentence, capStart, capEnd, spkName, detLang, latMs) {
+    const clean = (finalSentence || "").trim();
+    ch.draftText = "";
+    ch.shownWords = 0;
+    if (!clean) {
+      renderLiveLines();
+      return;
+    }
+    ch.prompt = (ch.prompt + " " + clean).trim().slice(-180);
+    ch.prevTail = clean.split(/\s+/).slice(-8).join(" ");
+    const line = {
+      start: capStart,
+      end: capEnd,
+      speaker: spkName,
+      channel: ch.kind,
+      text: clean,
+      detected_language: detLang || "",
+      latency_ms: latMs || 0,
+    };
+    liveLines.push(line);
+    statusLbl.textContent = `${latMs ? latMs + "ms · " : ""}${liveLines.length} câu · ${spkName}`;
+    renderLiveLines();
+    maybeTranslateLine(line);
   }
 
   function maybeTranslateLine(lineObj) {
@@ -462,25 +560,42 @@
     return btoa(bin);
   }
 
-  function flushChannel(ch) {
+  function flushChannel(ch, forceCommit = false) {
     if (ch.inFlight || !directMode) return;
-    if (ch.samples < D_SR * 0.7 || ch.speechSamples < D_SR * 0.2) {
-      if (ch.samples >= D_SR * 4.0) {
-        ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
+    if (ch.samples < D_SR * 0.6 || ch.speechSamples < D_SR * 0.16) {
+      if (forceCommit && ch.draftText) {
+        const nowSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        commitDraftAsSentence(ch, ch.draftText, ch.draftStart, nowSec, ch.draftSpeaker, detectedLang, 0);
+      }
+      if (ch.samples >= D_SR * 4.5) {
+        ch.bufs = []; ch.samples = 0; ch.newSamplesSinceFlush = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
       }
       return;
     }
+
     const capEnd = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     const capStart = Math.max(0, Math.min(capEnd - 1, Math.round((ch.chunkStartAt - startedAt) / 1000)));
     const spkName = ch.kind === "mic" ? "Bạn (Mic)" : detectActiveSpeakerName();
+    ch.draftSpeaker = spkName;
+    if (!ch.draftText) ch.draftStart = capStart;
+
+    // Build rolling utterance window (keeps growing until sentence commits so Whisper has full context!)
     const fresh = new Float32Array(ch.samples);
     let p = 0;
     for (const a of ch.bufs) { fresh.set(a, p); p += a.length; }
     const combined = new Float32Array(ch.overlap.length + fresh.length);
     combined.set(ch.overlap, 0);
     combined.set(fresh, ch.overlap.length);
-    ch.overlap = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
-    ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
+
+    const durSec = ch.samples / D_SR;
+    const isPause = ch.silenceBlocks >= 6;
+    const shouldCommitWindow = forceCommit || isPause || durSec >= 5.5;
+    ch.newSamplesSinceFlush = 0;
+
+    if (shouldCommitWindow) {
+      ch.overlap = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
+      ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
+    }
 
     ch.inFlight = true;
     const wavB64 = dEncodeWavB64(combined);
@@ -490,28 +605,27 @@
         ch.inFlight = false;
         const txt = String(json?.text || "").trim();
         if (json?.ok && txt && !txt.includes("đã được nhận dạng thành công")) {
-          ch.prompt = (ch.prompt + " " + txt).trim().slice(-180);
-          ch.prevTail = txt.split(/\s+/).slice(-8).join(" ");
-          const line = {
-            start: capStart,
-            end: capEnd,
-            speaker: spkName,
-            channel: ch.kind,
-            text: txt,
-            detected_language: json.detected_language || "",
-            latency_ms: json.latency_ms || 0,
-          };
-          liveLines.push(line);
-          if (line.detected_language) {
-            detectedLang = String(line.detected_language);
+          if (json.detected_language) {
+            detectedLang = String(json.detected_language);
             if (activeLang === "auto") langToggle.textContent = `AUTO · ${detectedLang.toUpperCase()}`;
           }
-          statusLbl.textContent = `${line.latency_ms ? line.latency_ms + "ms · " : ""}${liveLines.length} dòng · ${spkName}`;
-          renderLiveLines();
-          maybeTranslateLine(line);
+          const wordCount = txt.split(/\s+/).length;
+          const endsSentence = /[.?!…]$/.test(txt);
+          if (shouldCommitWindow || (endsSentence && wordCount >= 5) || wordCount >= 18) {
+            // Commit complete sentence to permanent feed & DB list!
+            if (!shouldCommitWindow) {
+              ch.overlap = fresh.length > D_OVERLAP ? fresh.slice(fresh.length - D_OVERLAP) : fresh;
+              ch.bufs = []; ch.samples = 0; ch.speechSamples = 0; ch.silenceBlocks = 0; ch.chunkStartAt = Date.now();
+            }
+            commitDraftAsSentence(ch, txt, ch.draftStart || capStart, capEnd, spkName, json.detected_language, json.latency_ms);
+          } else {
+            // Live word-by-word YouTube-style draft update!
+            statusLbl.textContent = `${json.latency_ms ? json.latency_ms + "ms · " : ""}Đang in từng chữ (${spkName})...`;
+            kickWordAnimation(ch, txt);
+          }
         }
-        if (directMode && ch.samples >= D_SR * 2.0 && ch.speechSamples >= D_SR * 0.2) {
-          flushChannel(ch);
+        if (directMode && ch.newSamplesSinceFlush >= D_SR * 1.1 && ch.speechSamples >= D_SR * 0.16) {
+          flushChannel(ch, false);
         }
       }
     );
@@ -536,6 +650,7 @@
       if (ch.samples === 0) ch.chunkStartAt = Date.now();
       ch.bufs.push(ds);
       ch.samples += ds.length;
+      ch.newSamplesSinceFlush += ds.length;
       if (rms >= 0.006) { ch.speechSamples += ds.length; ch.silenceBlocks = 0; }
       else { ch.silenceBlocks++; }
       if (ch.samples > D_SR * 7.0 && ch.bufs.length > 4) {
@@ -543,8 +658,11 @@
         ch.samples -= drop.length;
       }
       const dur = ch.samples / D_SR;
-      if (!ch.inFlight && ((dur >= 2.0 && ch.silenceBlocks >= 5 && ch.speechSamples > 0) || dur >= 4.0)) {
-        flushChannel(ch);
+      // Trigger word-by-word interim update every ~1.2s of new speech, or commit on pause (>=0.5s) / 5.5s
+      const shouldUpdate = ch.newSamplesSinceFlush >= D_SR * 1.2 && ch.speechSamples >= D_SR * 0.16;
+      const shouldCommit = (dur >= 1.5 && ch.silenceBlocks >= 6 && ch.speechSamples > 0) || dur >= 5.5;
+      if (!ch.inFlight && (shouldCommit || shouldUpdate)) {
+        flushChannel(ch, shouldCommit);
       }
     };
     return { src, proc };
@@ -622,6 +740,13 @@
 
   async function stopDirectMediaCapture(saveToDb) {
     directMode = false;
+    if (draftAnimTimer) { clearInterval(draftAnimTimer); draftAnimTimer = null; }
+    const endNow = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    for (const ch of [tabCh, micCh]) {
+      if ((ch.draftText || "").trim()) {
+        commitDraftAsSentence(ch, ch.draftText, ch.draftStart || Math.max(0, endNow - 3), endNow, ch.draftSpeaker, detectedLang, 0);
+      }
+    }
     if (tabProc) { try { tabProc.disconnect(); } catch {} tabProc = null; }
     if (micProc) { try { micProc.disconnect(); } catch {} micProc = null; }
     if (directCtx) { try { await directCtx.close(); } catch {} directCtx = null; }

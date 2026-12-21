@@ -270,7 +270,13 @@ export function FloatingTranscriptPiP({
         })
         .join("");
       const interim = interimText
-        ? `<div style="padding:8px 12px;border-radius:10px;background:rgba(30,41,59,.55);border:1px dashed rgba(34,211,238,.45);font-size:13px;color:#cbd5e1;font-style:italic;">${escHtml(interimText)}...</div>`
+        ? `<div style="padding:11px 13px;border-radius:12px;background:rgba(8,32,50,.94);border:1px dashed #22d3ee;box-shadow:0 0 18px rgba(34,211,238,.18);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;background:rgba(6,182,212,.18);border:1px solid #22d3ee;font-size:11px;color:#67e8f9;font-weight:700;">• Người nói 1 · Đang nói</span>
+              <span style="font-family:ui-monospace,monospace;font-size:11px;color:#38bdf8;">live</span>
+            </div>
+            <div style="font-size:14.5px;line-height:1.52;color:#ffffff;font-weight:500;">${escHtml(interimText)} <span style="display:inline-block;width:7px;height:14px;background:#22d3ee;vertical-align:middle;border-radius:2px;"></span></div>
+          </div>`
         : "";
       bodyEl.innerHTML =
         items || interim
@@ -334,8 +340,8 @@ export function FloatingTranscriptPiP({
           </div>
           <div id="s2t-pip-content" style="flex:1;overflow-y:auto;padding:12px;background:#070b14;"></div>
           <div style="padding:8px 14px;background:#050914;border-top:1px solid #1e293b;font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;align-items:center;">
-            <span>Nhấn đúp dòng bất kỳ để tua · Tự cuộn theo giọng nói</span>
-            <span style="color:#22d3ee;font-weight:800;">S2T v7.0</span>
+            <span>In từng chữ kiểu YouTube · Tự ghép câu</span>
+            <span style="color:#22d3ee;font-weight:800;">S2T v7.1</span>
           </div>
         `;
         win.document.getElementById("s2t-pip-close")?.addEventListener("click", () => handleClosePiP());
@@ -574,8 +580,17 @@ export function FloatingTranscriptPiP({
                   </div>
                 ))}
                 {interimText && (
-                  <div className="p-2.5 rounded-xl border border-dashed border-cyan-500/40 bg-[#0e1526]/70 text-xs italic text-slate-300">
-                    {interimText}...
+                  <div className="p-3 rounded-xl border border-dashed border-cyan-400 bg-[#082032]/95 shadow-[0_0_18px_rgba(34,211,238,.18)]">
+                    <div className="flex items-center justify-between text-[11px] mb-1.5">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400 font-bold text-cyan-300">
+                        • Người nói 1 · Đang nói
+                      </span>
+                      <span className="font-mono text-sky-400">live</span>
+                    </div>
+                    <div className="text-[14.5px] leading-relaxed text-white font-medium">
+                      {interimText}{" "}
+                      <span className="inline-block w-[7px] h-[14px] bg-cyan-400 align-middle rounded-[2px] animate-pulse" />
+                    </div>
                   </div>
                 )}
               </>
@@ -583,8 +598,8 @@ export function FloatingTranscriptPiP({
           </div>
 
           <div className="px-3.5 py-2 bg-[#050914] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-            <span>Nhấn đúp dòng bất kỳ để tua · Tự cuộn theo giọng nói</span>
-            <span className="text-cyan-400 font-extrabold">S2T v7.0</span>
+            <span>In từng chữ kiểu YouTube · Tự ghép câu</span>
+            <span className="text-cyan-400 font-extrabold">S2T v7.1</span>
           </div>
         </div>
       )}
