@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Eye, EyeOff, Mic, Square, SlidersHorizontal, Radio } from "lucide-react";
+import { S2TSelect } from "@/components/S2TSelect";
 
 type BgMode = "glass" | "transparent" | "chroma";
 type Preset = "livestream" | "meeting" | "classroom" | "calls";
@@ -124,13 +125,30 @@ export function OverlayPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <S2TSelect value={bgMode} onChange={(v) => setBgMode(v as any)} options={[ {value: 'solid', label: 'Solid'}, {value: 'gradient', label: 'Gradient'} ]} />
+            <S2TSelect
+              value={bgMode}
+              onChange={(v) => setBgMode(v as BgMode)}
+              ariaLabel="Chế độ nền Overlay"
+              options={[
+                { value: "glass", label: "Nền tối Glass" },
+                { value: "chroma", label: "Phông xanh OBS (Chroma)" },
+                { value: "transparent", label: "Trong suốt" },
+              ]}
+            />
             <label className="inline-flex items-center gap-1 text-slate-300">
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <input type="range" min={18} max={46} value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="w-16 accent-cyan-400" />
               <span className="font-mono w-7">{fontSize}</span>
             </label>
-            <S2TSelect value={liveLang} onChange={(v) => setLiveLang(v as any)} options={[ {value: 'vi-VN', label: 'Tiáº¿ng Viá»‡t'}, {value: 'en-US', label: 'English'} ]} />
+            <S2TSelect
+              value={liveLang}
+              onChange={(v) => setLiveLang(v as "vi-VN" | "en-US")}
+              ariaLabel="Ngôn ngữ thu trực tiếp"
+              options={[
+                { value: "vi-VN", label: "Tiếng Việt" },
+                { value: "en-US", label: "English" },
+              ]}
+            />
             <button type="button" onClick={toggleLiveMic} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${liveOn ? "bg-rose-600 text-white" : "bg-cyan-500 text-slate-950"}`}>
               {liveOn ? <Square className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
               {liveOn ? "Dừng" : "Thu Live"}
