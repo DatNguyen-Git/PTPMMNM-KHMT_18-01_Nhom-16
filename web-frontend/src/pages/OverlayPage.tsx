@@ -241,12 +241,14 @@ export function OverlayPage() {
             </button>
           </div>
         </header>
-      ) : (
+      ) : !initClean ? (
         <div className="flex justify-end">
           <button type="button" onClick={() => setHideControls(false)} className="opacity-25 hover:opacity-100 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 text-white text-xs cursor-pointer transition">
             <Eye className="h-3.5 w-3.5" /> Hiện thanh (H)
           </button>
         </div>
+      ) : (
+        <div />
       )}
 
       <main className={`max-w-5xl w-full mx-auto mb-6 flex flex-col ${alignCls}`}>
