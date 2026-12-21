@@ -725,7 +725,7 @@ def _clean_sentence_text(text: str) -> str:
 
 
 def _regroup_words_into_sentences(raw_segments: list) -> list[dict]:
-    """Regroup faster-whisper word_timestamps into clean, properly punctuated sentences (WhisperX/Scriberr style)."""
+    """Regroup faster-whisper word_timestamps into clean, properly punctuated sentences."""
     words: list[dict] = []
     for seg in raw_segments:
         seg_words = getattr(seg, "words", None) or []
@@ -1074,7 +1074,7 @@ def _apply_glossary(text: str, rules: list[GlossaryRule]) -> str:
 
 @app.post("/translate-multi")
 def translate_multi(req: TranslateMultiRequest) -> dict:
-    """Simultaneous multi-language translation (up to 3 languages) with Glossary term enforcement (Luna-Translator inspired)."""
+    """Simultaneous multi-language translation (up to 3 languages) with Glossary term enforcement."""
     allowed = {"vi", "en", "ja", "ko", "zh", "fr"}
     langs = [l.lower().strip() for l in (req.target_langs or []) if l.lower().strip() in allowed][:3]
     if not langs:

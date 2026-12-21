@@ -18,13 +18,13 @@ if ($uri === '/classic' || $uri === '/classic/') {
     return true;
 }
 
-// 2. Upstream Scriberr Frontend REST API adapter (/api/v1/*)
+// 2. S2T Studio Frontend REST API adapter (/api/v1/*)
 if (str_starts_with($uri, '/api/v1/')) {
     require $publicDir . '/scriberr_api.php';
     return true;
 }
 
-// 3. Static files inside compiled Scriberr Vite dist (web-php/public/app/)
+// 3. Static files inside compiled S2T Vite dist (web-php/public/app/)
 $appDir = $publicDir . '/app';
 $candidate = realpath($appDir . $uri);
 if ($candidate !== false && str_starts_with($candidate, realpath($appDir)) && is_file($candidate)) {
@@ -55,7 +55,7 @@ if ($uri !== '/' && $pubCandidate !== false && str_starts_with($pubCandidate, re
     return false;
 }
 
-// 5. SPA Fallback -> Compiled Scriberr index.html (serves /, /audio/:id, /settings, /settings/cli)
+// 5. SPA Fallback -> Compiled S2T index.html (serves /, /audio/:id, /schedules, /overlay, /settings)
 $indexHtml = $appDir . '/index.html';
 if (is_file($indexHtml)) {
     header('Content-Type: text/html; charset=utf-8');

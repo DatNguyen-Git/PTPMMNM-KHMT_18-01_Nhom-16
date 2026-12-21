@@ -112,7 +112,7 @@ export function OverlayPage() {
               <ArrowLeft className="h-3.5 w-3.5" /> Quay lại S2T
             </button>
             <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-400">
-              <Radio className="h-3.5 w-3.5" /> OBS Browser-Source Overlay (Luna Mode)
+              <Radio className="h-3.5 w-3.5" /> OBS Browser-Source Overlay (S2T Studio)
             </div>
           </div>
 

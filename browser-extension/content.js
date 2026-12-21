@@ -26,7 +26,7 @@
   let startedAt = Date.now();
   let lastStreamsKey = "";
 
-  // Direct Tab + Optional Dual-Stream Mic (Hyprnote / Meetily architecture)
+  // Direct Tab + Optional Dual-Stream Mic capture
   let directCtx = null;
   let micCtx = null;
   let tabProc = null;
@@ -81,7 +81,7 @@
     return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   }
 
-  // Vexa / Tactiq-style Active Speaker Name Detector across Google Meet, Discord, Zoom, Teams & YouTube
+  // Active Speaker Name Detector across Google Meet, Discord, Zoom, Teams & YouTube
   function detectActiveSpeakerName() {
     const h = location.hostname;
     try {
@@ -195,7 +195,7 @@
     "+ Mic (Bạn)"
   );
   micToggle.type = "button";
-  micToggle.title = "Dual-Stream (Hyprnote): Bật thêm Micro để tách riêng giọng Bạn (tím) vs Đối phương (cyan)";
+  micToggle.title = "Dual-Stream: Bật thêm Micro để tách riêng giọng Bạn (tím) vs Đối phương (cyan)";
 
   const transToggle = el(
     "button",

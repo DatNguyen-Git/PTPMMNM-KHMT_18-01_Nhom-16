@@ -1236,7 +1236,7 @@ export function AudioDetailView() {
                 </div>
               ) : tab === "sync" ? (
                 <>
-                  {/* Luna-Simultaneous Multi-Language Bar + TTS + Glossary */}
+                  {/* S2T Simultaneous Multi-Language Bar + TTS + Glossary */}
                   <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-background/70 border border-border/70">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="font-semibold text-muted-foreground mr-1">Dịch đồng thời (tối đa 3):</span>
