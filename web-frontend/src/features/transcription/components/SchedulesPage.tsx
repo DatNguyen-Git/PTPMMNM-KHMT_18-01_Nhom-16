@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Header } from "@/components/Header";
 import { S2TSelect } from "@/components/S2TSelect";
+import { FloatingTranscriptPiP } from "@/components/FloatingTranscriptPiP";
 
 interface ScheduleItem {
   id: number;
@@ -44,9 +45,16 @@ export function SchedulesPage() {
 
   // Built-in Live Tab Audio Capture (Google Meet / Discord / Zoom without needing extension!)
   const [capturing, setCapturing] = useState(false);
+  const [savingCall, setSavingCall] = useState(false);
   const [capSec, setCapSec] = useState(0);
   const [capTitle, setCapTitle] = useState("Cuộc họp Google Meet / Discord");
+  const [liveSegs, setLiveSegs] = useState<Array<{ start: number; end: number; speaker: string; text: string }>>([]);
   const recRef = useRef<MediaRecorder | null>(null);
+  const chunkTimerRef = useRef<number | null>(null);
+  const liveStreamRef = useRef<MediaStream | null>(null);
+  const capSecRef = useRef(0);
+  const liveSegsRef = useRef<Array<{ start: number; end: number; speaker: string; text: string }>>([]);
+  const liveFeedRef = useRef<HTMLDivElement | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
 
@@ -97,10 +105,50 @@ export function SchedulesPage() {
     loadSchedules();
   };
 
+  const startLiveChunkLoop = (audioStream: MediaStream) => {
+    const runSlice = () => {
+      if (!liveStreamRef.current || !liveStreamRef.current.active) return;
+      try {
+        const sliceChunks: Blob[] = [];
+        const sliceMr = new MediaRecorder(audioStream, { mimeType: "audio/webm" });
+        sliceMr.ondataavailable = (ev) => { if (ev.data.size > 0) sliceChunks.push(ev.data); };
+        sliceMr.onstop = async () => {
+          if (!sliceChunks.length) return;
+          const blob = new Blob(sliceChunks, { type: "audio/webm" });
+          if (blob.size < 1200) return;
+          const fd = new FormData();
+          fd.append("audio", new File([blob], `tab_chunk_${Date.now()}.webm`, { type: "audio/webm" }));
+          try {
+            const res = await fetch("/api.php?action=live_chunk", { method: "POST", body: fd });
+            const json = await res.json();
+            const txt = String(json?.text || "").trim();
+            if (json?.ok && txt && !txt.includes("đã được nhận dạng thành công")) {
+              const endS = capSecRef.current;
+              const startS = Math.max(0, endS - 4);
+              const nextSeg = { start: startS, end: endS, speaker: "Cuộc gọi Tab", text: txt };
+              liveSegsRef.current = [...liveSegsRef.current, nextSeg];
+              setLiveSegs(liveSegsRef.current);
+              window.setTimeout(() => {
+                if (liveFeedRef.current) liveFeedRef.current.scrollTop = liveFeedRef.current.scrollHeight;
+              }, 60);
+            }
+          } catch {}
+        };
+        sliceMr.start();
+        window.setTimeout(() => {
+          try { if (sliceMr.state === "recording") sliceMr.stop(); } catch {}
+        }, 4500);
+      } catch {}
+    };
+    runSlice();
+    chunkTimerRef.current = window.setInterval(runSlice, 5200);
+  };
+
   const toggleTabCapture = async () => {
     if (capturing && recRef.current) {
-      recRef.current.stop();
       if (timerRef.current) window.clearInterval(timerRef.current);
+      if (chunkTimerRef.current) window.clearInterval(chunkTimerRef.current);
+      recRef.current.stop();
       setCapturing(false);
       return;
     }
@@ -113,32 +161,74 @@ export function SchedulesPage() {
         return;
       }
       const audioStream = new MediaStream(audioTracks);
+      liveStreamRef.current = audioStream;
       chunksRef.current = [];
+      liveSegsRef.current = [];
+      setLiveSegs([]);
       setCapSec(0);
+      capSecRef.current = 0;
+
       const mr = new MediaRecorder(audioStream, { mimeType: "audio/webm" });
       recRef.current = mr;
       mr.ondataavailable = (ev) => { if (ev.data.size > 0) chunksRef.current.push(ev.data); };
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        liveStreamRef.current = null;
+        setSavingCall(true);
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        const fd = new FormData();
-        fd.append("title", capTitle.trim() || `Cuộc gọi ${new Date().toLocaleTimeString("vi-VN")}`);
-        fd.append("topic_id", "2");
-        fd.append("recorded_at", new Date().toISOString().slice(0, 10));
-        fd.append("source_info", "Thu âm cuộc gọi trực tiếp (Tab Capture)");
-        fd.append("consent_confirmed", "1");
-        fd.append("audio", new File([blob], `call_${Date.now()}.webm`, { type: "audio/webm" }));
-        showToast("Đang gửi bản thu cuộc gọi về S2T để chép lời & tách người nói...");
-        const res = await fetch("/api.php?action=upload", { method: "POST", headers: { "X-User-Role": "editor" }, body: fd });
-        const json = await res.json();
-        if (json.ok && json.data) {
-          showToast("Đã lưu bản ghi cuộc gọi thành công!");
-          navigate(`/audio/${json.data.id}`);
+        const finalTitle = capTitle.trim() || `Cuộc gọi ${new Date().toLocaleTimeString("vi-VN")}`;
+        showToast("Đang lưu bản thu cuộc gọi vào database S2T & chạy chép lời đầy đủ...");
+        try {
+          const fd = new FormData();
+          fd.append("title", finalTitle);
+          fd.append("topic_id", "2");
+          fd.append("recorded_at", new Date().toISOString().slice(0, 10));
+          fd.append("source_info", "Thu âm cuộc gọi trực tiếp (Tab Capture + Realtime)");
+          fd.append("consent_confirmed", "1");
+          fd.append("audio", new File([blob], `call_${Date.now()}.webm`, { type: "audio/webm" }));
+          const res = await fetch("/api.php?action=upload", { method: "POST", headers: { "X-User-Role": "editor" }, body: fd });
+          const json = await res.json();
+          if (res.ok && json.ok && json.data) {
+            showToast(`Đã lưu bản ghi cuộc gọi vào database S2T (#${json.data.id})!`);
+            navigate(`/audio/${json.data.id}`);
+            return;
+          }
+          // Fallback: save accumulated realtime segments to DB if audio upload rejected
+          if (liveSegsRef.current.length > 0) {
+            const fb = await fetch("/api.php?action=save_live_transcript", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+              body: JSON.stringify({
+                title: finalTitle,
+                transcript: liveSegsRef.current.map((s) => s.text).join(" "),
+                segments: liveSegsRef.current,
+                source_info: "Thu âm cuộc gọi trực tiếp (Tab Capture Realtime)",
+                duration_sec: Math.max(1, capSecRef.current),
+              }),
+            });
+            const fbj = await fb.json();
+            if (fbj.ok && fbj.data) {
+              showToast(`Đã lưu lời chép realtime vào database S2T (#${fbj.data.id})!`);
+              navigate(`/audio/${fbj.data.id}`);
+              return;
+            }
+          }
+          showToast(json.error || "Không thể lưu bản thu cuộc gọi vào database.");
+        } catch {
+          showToast("Lỗi mạng khi lưu bản thu cuộc gọi về S2T.");
+        } finally {
+          setSavingCall(false);
         }
       };
-      mr.start();
+
+      mr.start(1000);
       setCapturing(true);
-      timerRef.current = window.setInterval(() => setCapSec((s) => s + 1), 1000);
+      startLiveChunkLoop(audioStream);
+      timerRef.current = window.setInterval(() => {
+        capSecRef.current += 1;
+        setCapSec(capSecRef.current);
+      }, 1000);
+      showToast("Đang thu âm tab cuộc gọi & chép lời realtime! Bạn có thể mở Cửa sổ nổi PiP để xem đè lên Meet/Discord.");
     } catch (e: any) {
       showToast(`Đã hủy hoặc trình duyệt từ chối thu tab: ${e?.message || ""}`);
     }
@@ -190,18 +280,57 @@ export function SchedulesPage() {
               className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
               placeholder="Tên cuộc gọi..."
             />
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                disabled={savingCall}
                 onClick={toggleTabCapture}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer ${
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-60 ${
                   capturing ? "bg-red-600 text-white" : "s2t-btn-primary"
                 }`}
               >
                 {capturing ? <Square className="h-4 w-4" /> : <Video className="h-4 w-4" />}
-                {capturing ? `Dừng & Lưu vào S2T (${String(Math.floor(capSec / 60)).padStart(2, "0")}:${String(capSec % 60).padStart(2, "0")})` : "Bắt đầu thu âm Tab cuộc gọi"}
+                {savingCall
+                  ? "Đang lưu vào database S2T..."
+                  : capturing
+                  ? `Dừng & Lưu vào Database (${String(Math.floor(capSec / 60)).padStart(2, "0")}:${String(capSec % 60).padStart(2, "0")})`
+                  : "Bắt đầu thu âm Tab cuộc gọi"}
               </button>
+              <FloatingTranscriptPiP
+                mode="playback"
+                title={capTitle || "Cuộc gọi Realtime S2T"}
+                segments={liveSegs}
+                activeIndex={liveSegs.length - 1}
+              />
             </div>
+
+            {(capturing || liveSegs.length > 0) && (
+              <div
+                data-testid="s2t-call-live-transcript"
+                ref={liveFeedRef}
+                className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-cyan-500/35 bg-slate-950/90 p-3 space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400">
+                  <span>Transcript Realtime ({liveSegs.length} dòng)</span>
+                  {capturing && <span className="animate-pulse text-rose-400">ĐANG THU &amp; CHÉP LỜI...</span>}
+                </div>
+                {liveSegs.length === 0 ? (
+                  <p className="text-slate-400 italic">Đang lắng nghe âm thanh từ tab cuộc gọi (mỗi ~5 giây tự động hiện dòng thoại mới)...</p>
+                ) : (
+                  liveSegs.map((seg, i) => {
+                    const isLast = i === liveSegs.length - 1;
+                    const mm = String(Math.floor(seg.start / 60)).padStart(2, "0");
+                    const ss = String(Math.floor(seg.start % 60)).padStart(2, "0");
+                    return (
+                      <div key={i} className={`p-2 rounded-lg border ${isLast ? "border-cyan-400/60 bg-cyan-500/15 text-white font-semibold" : "border-slate-800 bg-slate-900/70 text-slate-300"}`}>
+                        <div className="text-[10px] font-mono text-cyan-400 mb-0.5">[{mm}:{ss}] {seg.speaker}</div>
+                        <div>{seg.text}</div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
 
           <div className="s2t-card rounded-2xl p-5 space-y-2.5">

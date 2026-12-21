@@ -135,8 +135,12 @@
     }
   }, 1200);
 
+  let lastStreamsKey = "";
   function renderStreams() {
+    const key = detectedStreams.slice(0, 6).join("|");
     badgeEl.textContent = String(detectedStreams.length);
+    if (key === lastStreamsKey && streamsList.childNodes.length > 0) return;
+    lastStreamsKey = key;
     streamsList.replaceChildren();
     if (detectedStreams.length === 0) {
       streamsList.appendChild(el("span", "color:#64748b;", "Chưa thấy link m3u8/audio — vẫn có thể bật Transcript Realtime cuộc gọi."));
@@ -178,17 +182,23 @@
   function renderLiveLines(interim = "") {
     liveBox.replaceChildren();
     if (liveLines.length === 0 && !interim) {
-      liveBox.appendChild(el("div", "color:#94a3b8;font-size:12px;", "🎙 Đang lắng nghe cuộc gọi / video..."));
+      liveBox.appendChild(el("div", "color:#94a3b8;font-size:12px;", "Đang lắng nghe cuộc gọi / video... Lời thoại sẽ tự động nhảy xuống dòng realtime."));
       return;
     }
-    liveLines.slice(-8).forEach((l) => {
-      const card = el("div", "margin-bottom:6px;padding:5px 8px;border-radius:8px;background:#1e293b;border-left:3px solid #06B6D4;");
-      card.appendChild(el("div", "font-size:10px;color:#38bdf8;font-weight:700;", `[${l.start}s] ${l.speaker}`));
-      card.appendChild(el("div", "font-size:13px;color:#f8fafc;", l.text));
+    liveLines.slice(-18).forEach((l, idx, arr) => {
+      const isLast = idx === arr.length - 1;
+      const card = el(
+        "div",
+        `margin-bottom:8px;padding:7px 10px;border-radius:10px;background:${isLast ? "rgba(6,182,212,.14)" : "#111827"};border:1px solid ${isLast ? "rgba(34,211,238,.55)" : "rgba(51,65,85,.5)"};`
+      );
+      const mins = String(Math.floor((l.start || 0) / 60)).padStart(2, "0");
+      const secs = String(Math.floor((l.start || 0) % 60)).padStart(2, "0");
+      card.appendChild(el("div", "font-size:10px;color:#38bdf8;font-weight:700;margin-bottom:2px;", `[${mins}:${secs}] ${l.speaker || "Cuộc gọi"}`));
+      card.appendChild(el("div", `font-size:13px;line-height:1.45;color:${isLast ? "#ffffff" : "#cbd5e1"};font-weight:${isLast ? "600" : "400"};`, l.text));
       liveBox.appendChild(card);
     });
     if (interim) {
-      liveBox.appendChild(el("div", "color:#94a3b8;font-style:italic;", `🎙 ${interim}...`));
+      liveBox.appendChild(el("div", "color:#94a3b8;font-style:italic;padding:4px 8px;", `${interim}...`));
     }
     liveBox.scrollTop = liveBox.scrollHeight;
   }
@@ -282,18 +292,39 @@
     }
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "S2T_OPEN_TRANSCRIPT") {
+      host.style.display = "block";
       fab.style.display = "inline-flex";
       panel.style.display = "block";
       scanDomMedia();
-      if (!listening) startRec();
-      return;
+      if (msg.autoStart !== false && !listening) startRec();
+      else renderLiveLines();
+      sendResponse({ ok: true, opened: true });
+      return true;
+    }
+    if (msg?.type === "S2T_APPEND_LINE" && msg.text) {
+      host.style.display = "block";
+      fab.style.display = "inline-flex";
+      panel.style.display = "block";
+      const sec = typeof msg.start === "number" ? msg.start : Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+      liveLines.push({
+        start: sec,
+        end: sec + 4,
+        speaker: msg.speaker || "Tab Cuộc gọi",
+        text: String(msg.text).trim(),
+      });
+      renderLiveLines();
+      sendResponse({ ok: true, count: liveLines.length });
+      return true;
     }
     if (msg?.type === "S2T_MEDIA_DETECTED" && Array.isArray(msg.streams)) {
       detectedStreams = Array.from(new Set([...msg.streams, ...detectedStreams])).slice(0, 20);
       updateBadgeAndVisibility();
+      sendResponse({ ok: true });
+      return true;
     }
+    return false;
   });
 
   try {
@@ -307,6 +338,12 @@
     scanDomMedia();
   }
 
-  const obs = new MutationObserver(() => scanDomMedia());
+  let scanTimer = null;
+  const obs = new MutationObserver((muts) => {
+    const external = muts.some((m) => !host.contains(m.target));
+    if (!external) return;
+    if (scanTimer) clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => scanDomMedia(), 800);
+  });
   obs.observe(document.documentElement, { childList: true, subtree: true });
 })();
