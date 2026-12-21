@@ -14,6 +14,7 @@ import {
   Video,
 } from "lucide-react";
 import { Header } from "@/components/Header";
+import { S2TSelect } from "@/components/S2TSelect";
 
 interface ScheduleItem {
   id: number;
@@ -146,7 +147,7 @@ export function SchedulesPage() {
   const countdownLabel = (iso: string) => {
     const diff = new Date(iso).getTime() - now;
     if (isNaN(diff)) return iso;
-    if (diff <= 0) return "⏰ Đã đến giờ!";
+    if (diff <= 0) return "Đã đến giờ!";
     const mins = Math.floor(diff / 60000);
     const secs = Math.floor((diff % 60000) / 1000);
     if (mins >= 60) return `Còn ${Math.floor(mins / 60)}g ${mins % 60}p`;
@@ -227,7 +228,19 @@ export function SchedulesPage() {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-1">Nền tảng</label>
-                <S2TSelect value={platform} onChange={(v) => setPlatform(v)} options={[ {value: 'web', label: 'Web'}, {value: 'mobile', label: 'Mobile'} ]} />
+                <S2TSelect
+                  value={platform}
+                  onChange={(v) => setPlatform(v)}
+                  ariaLabel="Nền tảng cuộc họp"
+                  className="w-full"
+                  options={[
+                    { value: "Google Meet", label: "Google Meet" },
+                    { value: "Discord", label: "Discord" },
+                    { value: "Zoom", label: "Zoom" },
+                    { value: "Microsoft Teams", label: "Microsoft Teams" },
+                    { value: "Ghi âm trực tiếp", label: "Ghi âm trực tiếp" },
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-1">Thời lượng (phút)</label>
@@ -264,11 +277,11 @@ export function SchedulesPage() {
                         <span className="font-bold text-sm">{it.title}</span>
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold s2t-pill">{it.platform}</span>
                         <span className="font-mono text-xs font-bold text-cyan-400">
-                          {it.status === "completed" ? "✅ Đã xong" : countdownLabel(it.scheduled_at)}
+                          {it.status === "completed" ? "Đã xong" : countdownLabel(it.scheduled_at)}
                         </span>
                       </div>
                       <div className="text-xs text-muted-foreground">
-                        🕒 {it.scheduled_at.replace("T", " ")} · {it.duration_min} phút {it.notes ? `· ${it.notes}` : ""}
+                        {it.scheduled_at.replace("T", " ")} · {it.duration_min} phút {it.notes ? `· ${it.notes}` : ""}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
