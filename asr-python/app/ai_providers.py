@@ -271,16 +271,19 @@ def analyze_transcript(text: str, topics: list[str]) -> dict:
     if not clean:
         return _offline_analyze_vietnamese("", topics)
 
-    # 0) 9Router combo 'j' (primary fast AI router when configured)
+    # 0) 9Router combo 'j' (primary fast AI router — Meetily/Scriberr structured analysis)
     nr_prompt = (
-        'Phân tích đoạn lời chép sau và trả về DUY NHẤT JSON hợp lệ gồm đúng 3 khóa: '
-        '{"summary": "tóm tắt súc tích 2-3 câu bằng tiếng Việt tự nhiên", "tags": ["3 đến 5 từ khóa ngắn"], '
+        'Phân tích lời chép sau theo chuẩn báo cáo thông minh (Meetily/Scriberr) và trả về DUY NHẤT JSON hợp lệ gồm 5 khóa: '
+        '{"summary": "tóm tắt tổng quan 2-3 câu súc tích bằng tiếng Việt tự nhiên", '
+        '"key_points": ["2 đến 4 ý chính quan trọng nhất bằng tiếng Việt"], '
+        '"action_items": ["1 đến 3 ghi nhớ hoặc hành động cần làm (nếu không có thì để mảng rỗng)"], '
+        '"tags": ["3 đến 5 từ khóa ngắn"], '
         '"suggested_topic": "chọn 1 chủ đề phù hợp nhất từ danh sách ' + str(topics) + '"}.\n\nLời chép:\n' + clean[:6000]
     )
     nr_parsed = _ninerouter_json(nr_prompt, max_tokens=2048, timeout=45)
     if isinstance(nr_parsed, dict) and nr_parsed.get("summary"):
         return {
-            "summary": str(nr_parsed.get("summary", "")).strip() or clean[:180],
+            "summary": _format_structured_summary(nr_parsed, clean),
             "tags": [str(t).strip() for t in (nr_parsed.get("tags") or []) if str(t).strip()][:6],
             "suggested_topic": str(nr_parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
             "provider": f"9router/{_ninerouter_model()}",
@@ -539,14 +542,17 @@ def analyze_with_config(
 
     if prov in ("9router", "auto") and _ninerouter_enabled(key if prov == "9router" else ""):
         nr_prompt = (
-            'Phân tích lời chép sau và trả về DUY NHẤT JSON hợp lệ gồm 3 khóa: '
-            '{"summary": "tóm tắt súc tích 2-3 câu bằng tiếng Việt tự nhiên", "tags": ["3-5 từ khóa ngắn"], '
+            'Phân tích lời chép sau theo chuẩn báo cáo thông minh (Meetily/Scriberr) và trả về DUY NHẤT JSON hợp lệ gồm 5 khóa: '
+            '{"summary": "tóm tắt tổng quan 2-3 câu súc tích bằng tiếng Việt tự nhiên", '
+            '"key_points": ["2 đến 4 ý chính quan trọng nhất bằng tiếng Việt"], '
+            '"action_items": ["1 đến 3 ghi nhớ hoặc hành động cần làm (nếu không có thì để mảng rỗng)"], '
+            '"tags": ["3-5 từ khóa ngắn"], '
             '"suggested_topic": "chọn 1 chủ đề từ ' + str(topics) + '"}.\nNội dung:\n' + clean[:6000]
         )
         nr_parsed = _ninerouter_json(nr_prompt, max_tokens=2048, timeout=45, api_key=key if prov == "9router" else "")
         if isinstance(nr_parsed, dict) and nr_parsed.get("summary"):
             return {
-                "summary": str(nr_parsed.get("summary", "")).strip() or clean[:180],
+                "summary": _format_structured_summary(nr_parsed, clean),
                 "tags": [str(t).strip() for t in (nr_parsed.get("tags") or []) if str(t).strip()][:6],
                 "suggested_topic": str(nr_parsed.get("suggested_topic", topics[0] if topics else "")).strip(),
                 "provider": f"9router/{_ninerouter_model()}",
@@ -712,6 +718,18 @@ def translate_with_config(
 
 
 # ---- 7. 9Router OpenAI-Compatible Client (model 'j' default) ----
+def _format_structured_summary(parsed: dict, fallback: str) -> str:
+    overview = str(parsed.get("summary", "")).strip() or fallback[:200]
+    kps = [str(x).strip() for x in (parsed.get("key_points") or []) if str(x).strip()][:5]
+    acts = [str(x).strip() for x in (parsed.get("action_items") or []) if str(x).strip()][:4]
+    parts = [overview]
+    if kps:
+        parts.append("\nÝ chính nổi bật:\n" + "\n".join(f"- {k}" for k in kps))
+    if acts:
+        parts.append("\nGhi nhớ & Hành động:\n" + "\n".join(f"- {a}" for a in acts))
+    return "\n".join(parts).strip()
+
+
 def _ninerouter_url() -> str:
     return (os.environ.get("NINEROUTER_URL", "http://host.docker.internal:20128/v1") or "").strip().rstrip("/")
 
