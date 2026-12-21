@@ -1,25 +1,48 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PictureInPicture2, Mic, Square, Save, Trash2, X, Radio } from "lucide-react";
 
 export interface LiveLine {
   start: number;
   end: number;
-  speaker: string;
+  speaker?: string;
   text: string;
 }
 
 interface FloatingTranscriptPiPProps {
   mode: "playback" | "live";
   title?: string;
+  segments?: LiveLine[];
+  activeIndex?: number;
+  translations?: Record<number, string>;
+  onSeek?: (sec: number) => void;
   activeSpeaker?: string;
   activeText?: string;
   activeTranslation?: string;
   onSaved?: () => void;
 }
 
+function fmtMMSS(sec: number): string {
+  if (!isFinite(sec) || sec < 0) return "00:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function escHtml(s: string): string {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export function FloatingTranscriptPiP({
   mode,
   title = "Phiên thu trực tiếp S2T",
+  segments = [],
+  activeIndex = -1,
+  translations = {},
+  onSeek,
   activeSpeaker = "",
   activeText = "",
   activeTranslation = "",
@@ -37,15 +60,31 @@ export function FloatingTranscriptPiP({
   const [tabNotice, setTabNotice] = useState(false);
 
   const pipWinRef = useRef<Window | null>(null);
+  const fallbackListRef = useRef<HTMLDivElement | null>(null);
+  const fallbackItemRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const recRef = useRef<any>(null);
   const startedAtRef = useRef<number>(Date.now());
   const linesRef = useRef<LiveLine[]>([]);
+  const onSeekRef = useRef(onSeek);
+  const lastScrolledIdxRef = useRef<number>(-999);
 
   useEffect(() => {
     linesRef.current = liveLines;
   }, [liveLines]);
 
-  // Tab switch detection: remind user / keep PiP synced when switching tabs
+  useEffect(() => {
+    onSeekRef.current = onSeek;
+  }, [onSeek]);
+
+  const speakerOrder = useMemo(() => {
+    const seen: string[] = [];
+    for (const s of segments) {
+      const sp = s.speaker || "Người nói 1";
+      if (!seen.includes(sp)) seen.push(sp);
+    }
+    return seen;
+  }, [segments]);
+
   useEffect(() => {
     const onVis = () => {
       if (document.hidden && (listening || mode === "playback") && !pipWinRef.current) {
@@ -74,7 +113,7 @@ export function FloatingTranscriptPiP({
           start: Math.round((Date.now() - startedAtRef.current) / 1000),
           end: Math.round((Date.now() - startedAtRef.current) / 1000) + 3,
           speaker: "Hệ thống S2T",
-          text: "Trình duyệt chưa bật Web Speech API — bạn có thể dùng Chrome/Edge để nhận dạng giọng nói trực tiếp realtime.",
+          text: "Trình duyệt chưa bật Web Speech API — dùng Chrome hoặc Edge để nhận dạng giọng nói trực tiếp realtime.",
         },
       ]);
       return;
@@ -102,12 +141,8 @@ export function FloatingTranscriptPiP({
       }
       setInterimText(interim.trim());
     };
-    sr.onerror = () => {
-      setListening(false);
-    };
-    sr.onend = () => {
-      setListening(false);
-    };
+    sr.onerror = () => setListening(false);
+    sr.onend = () => setListening(false);
     recRef.current = sr;
     try {
       sr.start();
@@ -131,49 +166,155 @@ export function FloatingTranscriptPiP({
     }
   };
 
-  // Sync live HTML inside Document PiP window whenever transcript changes
+  // Sync scrolling line-by-line transcript feed inside Document PiP window
   const renderIntoPiP = () => {
     const win = pipWinRef.current;
     if (!win || win.closed) return;
     const bodyEl = win.document.getElementById("s2t-pip-content");
     if (!bodyEl) return;
+
     if (mode === "playback") {
-      const spk = activeSpeaker ? `<div style="font-size:11px;font-weight:700;color:#22d3ee;margin-bottom:4px;">${activeSpeaker}</div>` : "";
-      const txt = activeText || "Đang chờ phát âm thanh / video để hiển thị lời chép đồng bộ realtime...";
-      const tr = activeTranslation ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.25);color:#c4b5fd;font-size:13px;">🌐 ${activeTranslation}</div>` : "";
-      bodyEl.innerHTML = `${spk}<div style="font-size:15px;line-height:1.5;color:#f8fafc;font-weight:500;">${txt}</div>${tr}`;
+      if (segments.length > 0) {
+        const html = segments
+          .map((seg, idx) => {
+            const spk = seg.speaker || "Người nói 1";
+            const isFirst = speakerOrder.indexOf(spk) % 2 === 0;
+            const isActive = idx === activeIndex;
+            const isPast = activeIndex >= 0 && idx < activeIndex;
+            const tr = translations[idx] || (isActive ? activeTranslation : "");
+            const pillBg = isFirst
+              ? "background:rgba(6,182,212,.16);color:#67e8f9;border:1px solid rgba(34,211,238,.38);"
+              : "background:rgba(139,92,246,.18);color:#ddd6fe;border:1px solid rgba(167,139,250,.4);";
+            const cardStyle = isActive
+              ? "background:linear-gradient(135deg,rgba(6,182,212,.22),rgba(59,130,246,.16),rgba(139,92,246,.22));border:1px solid rgba(34,211,238,.78);box-shadow:0 8px 24px rgba(6,182,212,.18);transform:translateX(2px);"
+              : `background:rgba(15,23,42,.74);border:1px solid rgba(51,65,85,.55);opacity:${isPast ? "0.68" : "0.9"};`;
+            const liveBadge = isActive
+              ? `<span style="display:inline-flex;align-items:center;gap:5px;color:#22d3ee;font-weight:700;font-size:10px;letter-spacing:.02em;"><span style="width:6px;height:6px;border-radius:999px;background:#22d3ee;box-shadow:0 0 8px #22d3ee;"></span>Đang nói</span>`
+              : "";
+            const trHtml = tr
+              ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,.18);color:#c4b5fd;font-size:12px;line-height:1.45;">${escHtml(tr)}</div>`
+              : "";
+            return `
+              <div class="s2t-line" data-idx="${idx}" data-start="${seg.start}" style="padding:10px 12px;border-radius:12px;margin-bottom:8px;cursor:pointer;transition:all .22s ease;${cardStyle}">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+                  <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;${pillBg}">● ${escHtml(spk)}</span>
+                  <div style="display:flex;align-items:center;gap:8px;font-family:ui-monospace,monospace;font-size:10.5px;color:#94a3b8;">
+                    <span>${fmtMMSS(seg.start)} – ${fmtMMSS(seg.end)}</span>
+                    ${liveBadge}
+                  </div>
+                </div>
+                <div style="font-size:13.5px;line-height:1.55;color:${isActive ? "#ffffff" : "#e2e8f0"};font-weight:${isActive ? "600" : "400"};">${escHtml(seg.text)}</div>
+                ${trHtml}
+              </div>`;
+          })
+          .join("");
+        bodyEl.innerHTML = html;
+
+        bodyEl.querySelectorAll<HTMLElement>(".s2t-line").forEach((el) => {
+          el.ondblclick = () => {
+            const sec = Number(el.dataset.start || "0");
+            if (isFinite(sec)) onSeekRef.current?.(sec);
+          };
+        });
+
+        if (activeIndex >= 0 && lastScrolledIdxRef.current !== activeIndex) {
+          lastScrolledIdxRef.current = activeIndex;
+          const activeEl = bodyEl.querySelector<HTMLElement>(`.s2t-line[data-idx="${activeIndex}"]`);
+          activeEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      } else {
+        const spk = activeSpeaker
+          ? `<div style="font-size:11px;font-weight:700;color:#22d3ee;margin-bottom:4px;">● ${escHtml(activeSpeaker)}</div>`
+          : "";
+        const txt = escHtml(activeText || "Phát âm thanh hoặc video để lời chép tự động nhảy xuống dòng realtime...");
+        const tr = activeTranslation
+          ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.2);color:#c4b5fd;font-size:12.5px;">${escHtml(activeTranslation)}</div>`
+          : "";
+        bodyEl.innerHTML = `<div style="padding:12px;border-radius:12px;background:rgba(15,23,42,.8);border:1px solid rgba(34,211,238,.4);">${spk}<div style="font-size:14px;line-height:1.55;color:#f8fafc;">${txt}</div>${tr}</div>`;
+      }
     } else {
-      const items = liveLines.slice(-6).map((l) => `<div style="margin-bottom:6px;padding:6px 8px;border-radius:8px;background:rgba(30,41,59,.85);border-left:3px solid #06b6d4;"><span style="font-size:10px;color:#38bdf8;font-weight:700;">[${l.start}s] ${l.speaker}</span><div style="font-size:13px;color:#f8fafc;">${l.text}</div></div>`).join("");
-      const interim = interimText ? `<div style="font-size:13px;color:#94a3b8;font-style:italic;padding:4px 8px;">🎙 ${interimText}...</div>` : "";
-      bodyEl.innerHTML = items || interim ? `${items}${interim}` : `<div style="font-size:13px;color:#94a3b8;padding:12px 0;">🎙 Đang lắng nghe cuộc họp / YouTube / phim... Nói hoặc phát âm thanh để hiện lời chép realtime.</div>`;
+      const items = liveLines
+        .map((l, idx) => {
+          const isLatest = idx === liveLines.length - 1;
+          const cardStyle = isLatest
+            ? "background:linear-gradient(135deg,rgba(6,182,212,.2),rgba(139,92,246,.2));border:1px solid rgba(34,211,238,.65);"
+            : "background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.5);opacity:.82;";
+          return `<div style="margin-bottom:8px;padding:9px 12px;border-radius:12px;${cardStyle}">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <span style="font-size:10.5px;color:#67e8f9;font-weight:700;">● ${escHtml(l.speaker || "Người nói trực tiếp")}</span>
+              <span style="font-family:ui-monospace,monospace;font-size:10px;color:#94a3b8;">${fmtMMSS(l.start)} – ${fmtMMSS(l.end)}</span>
+            </div>
+            <div style="font-size:13.5px;line-height:1.5;color:#f8fafc;">${escHtml(l.text)}</div>
+          </div>`;
+        })
+        .join("");
+      const interim = interimText
+        ? `<div style="padding:8px 12px;border-radius:10px;background:rgba(30,41,59,.55);border:1px dashed rgba(34,211,238,.45);font-size:13px;color:#cbd5e1;font-style:italic;">${escHtml(interimText)}...</div>`
+        : "";
+      bodyEl.innerHTML =
+        items || interim
+          ? `${items}${interim}`
+          : `<div style="font-size:13px;color:#94a3b8;padding:16px 8px;text-align:center;">Đang lắng nghe cuộc họp / YouTube / phim... Nói hoặc phát âm thanh để dòng thoại tự động nối tiếp theo thời gian thực.</div>`;
       bodyEl.scrollTop = bodyEl.scrollHeight;
     }
   };
 
   useEffect(() => {
     renderIntoPiP();
-  }, [activeSpeaker, activeText, activeTranslation, liveLines, interimText, mode, pipOpen]);
+  }, [segments, activeIndex, translations, activeSpeaker, activeText, activeTranslation, liveLines, interimText, mode, pipOpen]);
+
+  useEffect(() => {
+    if (!fallbackOpen) return;
+    if (mode === "playback" && activeIndex >= 0) {
+      fallbackItemRefs.current[activeIndex]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (mode === "live" && fallbackListRef.current) {
+      fallbackListRef.current.scrollTop = fallbackListRef.current.scrollHeight;
+    }
+  }, [activeIndex, liveLines, interimText, fallbackOpen, mode]);
 
   const openPiPWindow = async () => {
     setTabNotice(false);
+    lastScrolledIdxRef.current = -999;
     const dpip = (window as any).documentPictureInPicture;
     if (dpip && typeof dpip.requestWindow === "function") {
       try {
-        const win: Window = await dpip.requestWindow({ width: 460, height: 270 });
+        const win: Window = await dpip.requestWindow({ width: 480, height: 420 });
         pipWinRef.current = win;
         win.document.title = `S2T Realtime — ${title}`;
-        win.document.body.style.cssText = "margin:0;background:#0f172a;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;height:100vh;";
+        const styleEl = win.document.createElement("style");
+        styleEl.textContent = `
+          * { box-sizing: border-box; }
+          body {
+            margin: 0;
+            background: radial-gradient(circle at top right, rgba(139,92,246,.16), transparent 48%),
+                        radial-gradient(circle at bottom left, rgba(6,182,212,.14), transparent 52%),
+                        #070b14;
+            color: #f8fafc;
+            font-family: Inter, system-ui, -apple-system, sans-serif;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+          }
+          #s2t-pip-content::-webkit-scrollbar { width: 6px; }
+          #s2t-pip-content::-webkit-scrollbar-track { background: transparent; }
+          #s2t-pip-content::-webkit-scrollbar-thumb { background: rgba(56,189,248,.35); border-radius: 999px; }
+          #s2t-pip-content::-webkit-scrollbar-thumb:hover { background: rgba(139,92,246,.6); }
+          .s2t-line:hover { border-color: rgba(34,211,238,.6) !important; opacity: 1 !important; }
+        `;
+        win.document.head.appendChild(styleEl);
         win.document.body.innerHTML = `
-          <div style="background:linear-gradient(90deg,#06b6d4,#3b82f6,#8b5cf6);padding:8px 12px;display:flex;align-items:center;justify-content:space-between;">
-            <div style="font-weight:800;font-size:13px;color:#fff;display:flex;align-items:center;gap:6px;">
-              <span>●</span> S2T Cửa sổ nổi Realtime
+          <div style="background:linear-gradient(90deg,#06b6d4 0%,#3b82f6 52%,#8b5cf6 100%);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 4px 16px rgba(0,0,0,.35);">
+            <div style="min-width:0;display:flex;align-items:center;gap:8px;">
+              <span style="width:8px;height:8px;border-radius:999px;background:#fff;box-shadow:0 0 10px #fff;flex-shrink:0;"></span>
+              <div style="font-weight:800;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">S2T Cửa sổ nổi · ${escHtml(title)}</div>
             </div>
-            <button id="s2t-pip-close" style="background:rgba(15,23,42,.35);color:#fff;border:none;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;font-weight:600;">Đóng & Lưu</button>
+            <button id="s2t-pip-close" style="background:rgba(7,11,20,.42);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:4px 10px;font-size:11.5px;cursor:pointer;font-weight:700;flex-shrink:0;">Đóng &amp; Lưu</button>
           </div>
           <div id="s2t-pip-content" style="flex:1;overflow-y:auto;padding:12px;"></div>
-          <div style="padding:6px 12px;background:#020617;border-top:1px solid #1e293b;font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;">
-            <span>Luôn nổi trên mọi tab (Meet, Discord, YouTube, Phim)</span>
-            <span style="color:#22d3ee;">S2T v5.0</span>
+          <div style="padding:7px 14px;background:rgba(2,6,23,.9);border-top:1px solid rgba(51,65,85,.6);font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;align-items:center;">
+            <span>Nhấn đúp dòng bất kỳ để tua · Tự cuộn theo giọng nói</span>
+            <span style="color:#22d3ee;font-weight:700;">S2T v6.2</span>
           </div>
         `;
         win.document.getElementById("s2t-pip-close")?.addEventListener("click", () => handleClosePiP());
@@ -240,48 +381,61 @@ export function FloatingTranscriptPiP({
         <div className="fixed top-16 right-4 z-50 bg-slate-900 text-white border border-cyan-500/50 rounded-xl shadow-xl p-3 flex items-center gap-3 max-w-sm">
           <Radio className="w-4 h-4 text-cyan-400 shrink-0" />
           <div className="text-xs">
-            <div className="font-bold">Bạn vừa chuyển tab!</div>
-            <div className="text-slate-300">Bật Cửa sổ nổi PiP để xem lời chép realtime ngay trên Meet/YouTube/Phim.</div>
+            <div className="font-bold">Bạn vừa chuyển tab</div>
+            <div className="text-slate-300">Bật Cửa sổ nổi PiP để xem lời chép tự động nhảy dòng trên Meet/YouTube/Phim.</div>
           </div>
           <button
             type="button"
             onClick={openPiPWindow}
-            className="px-2.5 py-1 rounded-md bg-cyan-500 text-slate-950 font-bold text-xs shrink-0"
+            className="px-2.5 py-1 rounded-md bg-cyan-500 text-slate-950 font-bold text-xs shrink-0 cursor-pointer"
           >
             Bật nổi
           </button>
-          <button type="button" onClick={() => setTabNotice(false)} className="text-slate-400 hover:text-white">
+          <button type="button" onClick={() => setTabNotice(false)} className="text-slate-400 hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {fallbackOpen && (
-        <div className="fixed bottom-5 left-5 z-50 w-96 max-w-[92vw] rounded-2xl overflow-hidden shadow-2xl border border-cyan-500/40 bg-slate-950/95 text-slate-100 backdrop-blur">
-          <div className="bg-gradient-to-r from-cyan-500 via-blue-600 to-violet-600 px-3 py-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
-              <PictureInPicture2 className="w-4 h-4" />
-              <span>S2T Cửa sổ nổi Realtime</span>
+        <div
+          data-testid="s2t-pip-floating-panel"
+          className="fixed bottom-5 right-5 z-50 w-[440px] max-w-[94vw] rounded-2xl overflow-hidden shadow-2xl border border-cyan-500/45 bg-slate-950/95 text-slate-100 backdrop-blur-xl"
+        >
+          <div className="bg-gradient-to-r from-cyan-500 via-blue-600 to-violet-600 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-white min-w-0">
+              <span className="h-2 w-2 rounded-full bg-white shadow-[0_0_8px_#fff] shrink-0" />
+              <span className="truncate">S2T Cửa sổ nổi · {title}</span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               {mode === "live" && (
                 <>
-                  <select
-                    value={liveLang}
-                    onChange={(e) => {
-                      const nl = e.target.value as "vi-VN" | "en-US";
-                      setLiveLang(nl);
-                      if (listening) startSpeechRecognition(nl);
-                    }}
-                    className="bg-slate-900/60 text-white text-[11px] rounded px-1.5 py-0.5 border border-white/20"
-                  >
-                    <option value="vi-VN">Tiếng Việt</option>
-                    <option value="en-US">English</option>
-                  </select>
+                  <div className="inline-flex rounded-md overflow-hidden border border-white/25 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveLang("vi-VN");
+                        if (listening) startSpeechRecognition("vi-VN");
+                      }}
+                      className={`px-1.5 py-0.5 cursor-pointer ${liveLang === "vi-VN" ? "bg-white text-slate-950" : "bg-slate-900/50 text-white"}`}
+                    >
+                      VI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveLang("en-US");
+                        if (listening) startSpeechRecognition("en-US");
+                      }}
+                      className={`px-1.5 py-0.5 cursor-pointer ${liveLang === "en-US" ? "bg-white text-slate-950" : "bg-slate-900/50 text-white"}`}
+                    >
+                      EN
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => (listening ? stopSpeechRecognition() : startSpeechRecognition(liveLang))}
-                    className="px-2 py-0.5 rounded bg-slate-900/50 text-white text-[11px] font-semibold flex items-center gap-1"
+                    className="px-2 py-0.5 rounded bg-slate-900/50 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                   >
                     {listening ? <Square className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
                     {listening ? "Dừng" : "Thu"}
@@ -291,35 +445,104 @@ export function FloatingTranscriptPiP({
               <button
                 type="button"
                 onClick={handleClosePiP}
-                className="px-2 py-0.5 rounded bg-slate-900/60 hover:bg-rose-600 text-white text-[11px] font-semibold"
+                className="px-2.5 py-0.5 rounded-md bg-slate-950/45 hover:bg-rose-600 text-white text-[11px] font-bold border border-white/20 cursor-pointer"
               >
-                Đóng
+                Đóng &amp; Lưu
               </button>
             </div>
           </div>
-          <div className="p-3 max-h-56 overflow-y-auto space-y-2 text-sm">
+
+          <div ref={fallbackListRef} className="p-3 max-h-80 overflow-y-auto space-y-2">
             {mode === "playback" ? (
-              <div>
-                {activeSpeaker && <div className="text-xs font-bold text-cyan-400 mb-1">{activeSpeaker}</div>}
-                <p className="leading-relaxed">{activeText || "Phát audio/video để xem phụ đề nổi đồng bộ theo thời gian thực..."}</p>
-                {activeTranslation && (
-                  <p className="mt-2 pt-2 border-t border-slate-800 text-violet-300 text-xs">🌐 {activeTranslation}</p>
-                )}
-              </div>
+              segments.length > 0 ? (
+                segments.map((seg, idx) => {
+                  const spk = seg.speaker || "Người nói 1";
+                  const isFirst = speakerOrder.indexOf(spk) % 2 === 0;
+                  const isActive = idx === activeIndex;
+                  const tr = translations[idx] || (isActive ? activeTranslation : "");
+                  return (
+                    <div
+                      key={idx}
+                      ref={(el) => {
+                        fallbackItemRefs.current[idx] = el;
+                      }}
+                      onDoubleClick={() => onSeek?.(seg.start)}
+                      title="Nhấn đúp để tua đến đoạn này"
+                      className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                        isActive
+                          ? "border-cyan-400/80 bg-gradient-to-r from-cyan-500/20 via-blue-500/15 to-violet-500/20 shadow-lg"
+                          : "border-slate-800 bg-slate-900/75 hover:border-cyan-500/45 opacity-80 hover:opacity-100"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isFirst
+                              ? "bg-cyan-500/15 text-cyan-300 border-cyan-400/35"
+                              : "bg-violet-500/15 text-violet-300 border-violet-400/35"
+                          }`}
+                        >
+                          ● {spk}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {fmtMMSS(seg.start)} – {fmtMMSS(seg.end)} {isActive ? "· Đang nói" : ""}
+                        </span>
+                      </div>
+                      <p className={`text-[13px] leading-relaxed ${isActive ? "text-white font-semibold" : "text-slate-200"}`}>
+                        {seg.text}
+                      </p>
+                      {tr && <p className="mt-1.5 pt-1.5 border-t border-slate-800 text-violet-300 text-xs">{tr}</p>}
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-sm">
+                  {activeSpeaker && <div className="text-xs font-bold text-cyan-400 mb-1">● {activeSpeaker}</div>}
+                  <p className="leading-relaxed text-slate-200">
+                    {activeText || "Phát audio/video để xem lời chép tự động nhảy xuống dòng realtime..."}
+                  </p>
+                  {activeTranslation && (
+                    <p className="mt-2 pt-2 border-t border-slate-800 text-violet-300 text-xs">{activeTranslation}</p>
+                  )}
+                </div>
+              )
             ) : (
               <>
                 {liveLines.length === 0 && !interimText && (
-                  <p className="text-xs text-slate-400">🎙 Đang thu lời thoại trực tiếp từ cuộc họp / phim / YouTube...</p>
+                  <p className="text-xs text-slate-400 py-4 text-center">
+                    Đang lắng nghe lời thoại trực tiếp từ cuộc họp / phim / YouTube...
+                  </p>
                 )}
-                {liveLines.slice(-6).map((l, idx) => (
-                  <div key={idx} className="p-2 rounded-lg bg-slate-900 border-l-2 border-cyan-400">
-                    <div className="text-[10px] font-bold text-cyan-400">[{l.start}s] {l.speaker}</div>
-                    <div className="text-xs text-slate-100">{l.text}</div>
+                {liveLines.map((l, idx) => (
+                  <div
+                    key={idx}
+                    className={`p-2.5 rounded-xl border ${
+                      idx === liveLines.length - 1
+                        ? "border-cyan-400/70 bg-gradient-to-r from-cyan-500/20 to-violet-500/20"
+                        : "border-slate-800 bg-slate-900/75 opacity-85"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[10px] mb-1">
+                      <span className="font-bold text-cyan-300">● {l.speaker || "Người nói trực tiếp"}</span>
+                      <span className="font-mono text-slate-400">
+                        {fmtMMSS(l.start)} – {fmtMMSS(l.end)}
+                      </span>
+                    </div>
+                    <div className="text-[13px] text-slate-100 leading-relaxed">{l.text}</div>
                   </div>
                 ))}
-                {interimText && <div className="text-xs italic text-slate-400">🎙 {interimText}...</div>}
+                {interimText && (
+                  <div className="p-2 rounded-lg border border-dashed border-cyan-500/40 bg-slate-900/50 text-xs italic text-slate-300">
+                    {interimText}...
+                  </div>
+                )}
               </>
             )}
+          </div>
+
+          <div className="px-3.5 py-1.5 bg-slate-950 border-t border-slate-800/80 text-[10.5px] text-slate-400 flex items-center justify-between">
+            <span>Nhấn đúp dòng bất kỳ để tua · Tự cuộn theo giọng nói</span>
+            <span className="text-cyan-400 font-bold">S2T v6.2</span>
           </div>
         </div>
       )}
@@ -329,14 +552,14 @@ export function FloatingTranscriptPiP({
           <div className="bg-white dark:bg-slate-900 border border-cyan-500/30 rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                💾 Lưu phiên lời chép nổi vào kho S2T?
+                Lưu phiên lời chép nổi vào kho S2T?
               </h3>
-              <button type="button" onClick={() => setSavePromptOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button type="button" onClick={() => setSavePromptOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              Bạn vừa thu được <strong>{liveLines.length} đoạn thoại</strong> từ Cửa sổ nổi Realtime. Bạn có muốn lưu lại vào kho S2T để tra cứu & tóm tắt AI không?
+              Bạn vừa thu được <strong>{liveLines.length} đoạn thoại</strong> từ Cửa sổ nổi Realtime. Lưu lại vào kho S2T để tra cứu và tóm tắt AI?
             </p>
             <input
               type="text"
@@ -355,7 +578,7 @@ export function FloatingTranscriptPiP({
                   setLiveLines([]);
                   setSavePromptOpen(false);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Không lưu
               </button>
@@ -363,7 +586,7 @@ export function FloatingTranscriptPiP({
                 type="button"
                 disabled={saving}
                 onClick={handleConfirmSave}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 via-blue-500 to-violet-500 text-white text-xs font-bold shadow"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 via-blue-500 to-violet-500 text-white text-xs font-bold shadow cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" /> {saving ? "Đang lưu..." : "Lưu vào kho S2T"}
               </button>

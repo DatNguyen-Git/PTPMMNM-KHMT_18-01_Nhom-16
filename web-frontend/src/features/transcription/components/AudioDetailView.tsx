@@ -767,6 +767,10 @@ export function AudioDetailView() {
             <FloatingTranscriptPiP
               mode="playback"
               title={rec.title}
+              segments={segments}
+              activeIndex={activeIdx}
+              translations={translatedSegs}
+              onSeek={(sec) => seekTo(sec, true)}
               activeSpeaker={activeIdx >= 0 ? (segments[activeIdx]?.speaker || "") : ""}
               activeText={activeIdx >= 0 ? (segments[activeIdx]?.text || "") : rec.effective_transcript.slice(0, 180)}
               activeTranslation={activeIdx >= 0 ? (translatedSegs[activeIdx] || "") : ""}
