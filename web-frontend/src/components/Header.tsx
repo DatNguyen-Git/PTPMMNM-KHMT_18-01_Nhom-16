@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
@@ -6,14 +6,14 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Upload, Mic, Settings, LogOut, Home, Plus, Grip, Zap, Youtube, Video, Users, MonitorSpeaker } from "lucide-react";
+import { Upload, Mic, Settings, LogOut, Home, Plus, Grip, Zap, Youtube, Video, Users, MonitorSpeaker, CalendarClock, Radio, ExternalLink } from "lucide-react";
 import { S2TLogo } from "./S2TLogo";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { AudioRecorder } from "./AudioRecorder";
 import { SystemAudioRecorder } from "./SystemAudioRecorder";
 import { QuickTranscriptionDialog } from "@/features/transcription/components/QuickTranscriptionDialog";
 import { YouTubeDownloadDialog } from "@/features/transcription/components/YouTubeDownloadDialog";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { isVideoFile, isAudioFile } from "../utils/fileProcessor";
 import { useGlobalUpload } from "@/contexts/GlobalUploadContext";
@@ -31,6 +31,7 @@ interface HeaderProps {
 
 export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: HeaderProps) {
 	const navigate = useNavigate();
+	const location = useLocation();
 	const { logout } = useAuth();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const videoFileInputRef = useRef<HTMLInputElement>(null);
@@ -38,6 +39,24 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 	const [isSystemRecorderOpen, setIsSystemRecorderOpen] = useState(false);
 	const [isQuickTranscriptionOpen, setIsQuickTranscriptionOpen] = useState(false);
 	const [isYouTubeDialogOpen, setIsYouTubeDialogOpen] = useState(false);
+	const [navHidden, setNavHidden] = useState(false);
+	const lastScrollY = useRef(0);
+
+	useEffect(() => {
+		const onScroll = () => {
+			const y = window.scrollY;
+			if (y < 48) {
+				setNavHidden(false);
+			} else if (y > lastScrollY.current + 8 && y > 80) {
+				setNavHidden(true);
+			} else if (y < lastScrollY.current - 6) {
+				setNavHidden(false);
+			}
+			lastScrollY.current = y;
+		};
+		window.addEventListener("scroll", onScroll, { passive: true });
+		return () => window.removeEventListener("scroll", onScroll);
+	}, []);
 
 	// Use global upload context as fallback when props are not provided
 	const globalUpload = useGlobalUpload();
@@ -135,11 +154,62 @@ export function Header({ onFileSelect, onMultiTrackClick, onDownloadComplete }: 
 	};
 
 
+	const navItems = [
+		{ label: "Kho ghi âm", path: "/", icon: Home },
+		{ label: "Lịch hẹn & Meet", path: "/schedules", icon: CalendarClock },
+		{ label: "OBS Overlay", path: "/overlay", icon: Radio },
+		{ label: "Cài đặt", path: "/settings", icon: Settings },
+	];
+
 	return (
-		<header className="sticky top-4 sm:top-6 z-50 glass rounded-[var(--radius-card)] px-4 py-3 sm:px-6 sm:py-4 transition-all duration-500 shadow-[var(--shadow-float)] border border-[var(--border-subtle)]">
-			<div className="flex items-center justify-between">
+		<header
+			data-testid="s2t-header"
+			data-hidden={navHidden ? "true" : "false"}
+			className={`sticky top-3 sm:top-4 z-50 glass rounded-[var(--radius-card)] px-4 py-2.5 sm:px-5 sm:py-3 transition-all duration-300 ease-out shadow-[var(--shadow-float)] border border-[var(--border-subtle)] ${
+				navHidden ? "-translate-y-[150%] opacity-0 pointer-events-none" : "translate-y-0 opacity-100"
+			}`}
+		>
+			<div className="flex items-center justify-between gap-3">
 				{/* Left side - Logo navigates home */}
 				<S2TLogo onClick={handleHomeClick} />
+
+				{/* Center - Studio Navigation Pills (Vercel/Linear/Otter pattern) */}
+				<nav
+					data-testid="s2t-header-nav"
+					aria-label="Điều hướng chính S2T"
+					className="hidden md:flex items-center gap-1 rounded-full bg-background/55 dark:bg-slate-950/60 border border-cyan-500/20 px-1.5 py-1 backdrop-blur-md"
+				>
+					{navItems.map((item) => {
+						const Icon = item.icon;
+						const active = item.path === "/"
+							? location.pathname === "/"
+							: location.pathname.startsWith(item.path);
+						return (
+							<button
+								key={item.path}
+								type="button"
+								onClick={() => navigate(item.path)}
+								className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+									active
+										? "bg-gradient-to-r from-cyan-500/25 via-blue-500/20 to-violet-500/25 text-cyan-700 dark:text-cyan-200 border border-cyan-400/45 shadow-sm"
+										: "text-muted-foreground hover:text-foreground hover:bg-accent/70 border border-transparent"
+								}`}
+							>
+								<Icon className="h-3.5 w-3.5" />
+								<span>{item.label}</span>
+							</button>
+						);
+					})}
+					<a
+						href="http://127.0.0.1:8002"
+						target="_blank"
+						rel="noopener noreferrer"
+						className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-accent/70 border border-transparent transition-all"
+					>
+						<ExternalLink className="h-3.5 w-3.5" />
+						<span>Embed Demo</span>
+					</a>
+				</nav>
 
 				{/* Right side - Plus (Add Audio), Grip Menu, Theme Switcher */}
 				<div className="flex items-center gap-2 sm:gap-3">
