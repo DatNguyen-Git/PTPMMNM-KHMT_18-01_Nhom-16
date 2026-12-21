@@ -273,6 +273,9 @@ async function stopCapture(saveToDb) {
       fd.append("recorded_at", new Date().toISOString().slice(0, 10));
       fd.append("source_info", `Extension Tab Live (${cfg.platform || "Web"})`);
       fd.append("consent_confirmed", "1");
+      fd.append("denoise", "1");
+      fd.append("accurate_mode", "1");
+      fd.append("language", String(cfg.lang || "auto"));
       fd.append("audio", new File([fullBlob], `s2t_tab_${Date.now()}.webm`, { type: "audio/webm" }));
       const res = await fetch(`${cfg.server}/api.php?action=upload`, {
         method: "POST",

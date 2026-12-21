@@ -149,6 +149,8 @@ try {
             $sourceInfo = trim((string)($_POST['source_info'] ?? 'Tự thu'));
             $simulateError = isset($_POST['simulate_error']) ? trim((string)$_POST['simulate_error']) : null;
             $denoise = in_array(strtolower((string)($_POST['denoise'] ?? '')), ['1', 'true', 'on', 'yes'], true);
+            $accurateMode = in_array(strtolower((string)($_POST['accurate_mode'] ?? '')), ['1', 'true', 'on', 'yes'], true);
+            $uploadLang = trim((string)($_POST['language'] ?? 'auto')) ?: 'auto';
 
             if ($title === '') {
                 jsonOut(['ok' => false, 'error' => 'Vui lòng nhập tên bản ghi.'], 422);
@@ -213,7 +215,7 @@ try {
             ]);
 
             RecordingRepository::markProcessing($recId);
-            $asr = AsrClient::transcribe($destPath, $origName, $recId, $simulateError, $denoise);
+            $asr = AsrClient::transcribe($destPath, $storedOrigName, $recId, $simulateError, $denoise || $accurateMode, $accurateMode, $uploadLang);
             if ($asr['ok']) {
                 RecordingRepository::updateAsrSuccess(
                     $recId,

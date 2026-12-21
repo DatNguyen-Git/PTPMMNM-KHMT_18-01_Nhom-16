@@ -202,6 +202,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       fd.append("recorded_at", new Date().toISOString().slice(0, 10));
       fd.append("source_info", String(msg.source_info || "Extension Direct Tab Capture"));
       fd.append("consent_confirmed", "1");
+      fd.append("denoise", "1");
+      fd.append("accurate_mode", "1");
+      fd.append("language", String(msg.language || "auto"));
       fd.append("audio", new File([blob], `s2t_tab_${Date.now()}.webm`, { type: msg.mimeType || "audio/webm" }));
       fetch(`${server}/api.php?action=upload`, { method: "POST", headers: { "X-User-Role": "editor" }, body: fd })
         .then((r) => r.json())
