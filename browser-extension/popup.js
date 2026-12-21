@@ -1,187 +1,101 @@
 (() => {
-  let recorder = null, chunkRecorder = null, activeStream = null, audioCtx = null;
-  let chunks = [], liveTranscriptLines = [], seconds = 0, interval = null, chunkInterval = null;
+  let seconds = 0;
+  let timer = null;
+  let isRecording = false;
   const $ = (id) => document.getElementById(id);
   const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-  function openTranscriptWindowOnTab(tabId, autoStart = true, cb) {
-    if (!tabId) { cb && cb(false, 'Không tìm thấy tab đang mở.'); return; }
-    chrome.tabs.sendMessage(tabId, { type: 'S2T_OPEN_TRANSCRIPT', autoStart }, async (res) => {
-      if (chrome.runtime.lastError || !res?.ok) {
-        if (chrome.scripting) {
-          try {
-            await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-            setTimeout(() => {
-              chrome.tabs.sendMessage(tabId, { type: 'S2T_OPEN_TRANSCRIPT', autoStart }, (res2) => {
-                if (chrome.runtime.lastError || !res2?.ok) {
-                  cb && cb(false, 'Không thể mở trên trang hệ thống trình duyệt. Hãy mở tab YouTube, Discord hoặc Google Meet.');
-                } else {
-                  cb && cb(true);
-                }
-              });
-            }, 220);
-          } catch {
-            cb && cb(false, 'Không thể mở trên trang hệ thống trình duyệt. Hãy mở tab YouTube, Discord hoặc Google Meet.');
-          }
-        } else {
-          cb && cb(false, 'Hãy mở một trang web (YouTube, Discord, Meet...) rồi bấm lại.');
-        }
-      } else {
-        cb && cb(true);
-      }
-    });
+  function setRecUi(active, startedAt) {
+    isRecording = active;
+    if (timer) { clearInterval(timer); timer = null; }
+    if (active) {
+      seconds = startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0;
+      $('timer').textContent = fmt(seconds);
+      timer = setInterval(() => { seconds += 1; $('timer').textContent = fmt(seconds); }, 1000);
+      $('toggleBtn').textContent = 'Dừng & Lưu vào Database S2T';
+      $('toggleBtn').classList.add('stop');
+      $('status').textContent = 'Đang thu âm tab trực tiếp & chép lời realtime (đóng popup vẫn chạy)...';
+    } else {
+      $('toggleBtn').textContent = 'Bắt đầu thu âm tab cuộc gọi';
+      $('toggleBtn').classList.remove('stop');
+    }
   }
 
-  function startChunkTranscriber(stream, tabId, baseUrl) {
-    const captureOneSlice = () => {
-      if (!activeStream || !activeStream.active) return;
-      try {
-        const sliceChunks = [];
-        const mr = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-        chunkRecorder = mr;
-        mr.ondataavailable = (ev) => { if (ev.data.size > 0) sliceChunks.push(ev.data); };
-        mr.onstop = async () => {
-          if (!sliceChunks.length) return;
-          const blob = new Blob(sliceChunks, { type: 'audio/webm' });
-          if (blob.size < 1200) return;
-          const fd = new FormData();
-          fd.append('audio', new File([blob], `live_${Date.now()}.webm`, { type: 'audio/webm' }));
-          try {
-            const res = await fetch(`${baseUrl}/api.php?action=live_chunk`, { method: 'POST', body: fd });
-            const j = await res.json();
-            const txt = String(j?.text || '').trim();
-            if (j?.ok && txt && !txt.includes('đã được nhận dạng thành công')) {
-              const sec = Math.max(0, seconds - 4);
-              liveTranscriptLines.push({ start: sec, end: seconds, speaker: 'Cuộc gọi Tab', text: txt });
-              chrome.tabs.sendMessage(tabId, { type: 'S2T_APPEND_LINE', start: sec, speaker: 'Cuộc gọi Tab', text: txt }, () => {});
-            }
-          } catch {}
-        };
-        mr.start();
-        setTimeout(() => { try { if (mr.state === 'recording') mr.stop(); } catch {} }, 4500);
-      } catch {}
-    };
-    captureOneSlice();
-    chunkInterval = setInterval(captureOneSlice, 5200);
+  function detectPlatform(url) {
+    if (url.includes('meet.google.com')) return 'Google Meet';
+    if (url.includes('discord.com')) return 'Discord Call';
+    if (url.includes('zoom.us')) return 'Zoom Web';
+    if (url.includes('teams.microsoft.com')) return 'Microsoft Teams';
+    if (url.includes('youtube.com')) return 'YouTube';
+    return 'Trình duyệt Web';
   }
 
   if (chrome?.tabs?.query) {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const url = (tabs[0] && tabs[0].url) || '';
-      const title = (tabs[0] && tabs[0].title) || '';
-      let platform = 'Trình duyệt Web';
-      if (url.includes('meet.google.com')) platform = 'Google Meet';
-      else if (url.includes('discord.com')) platform = 'Discord Call';
-      else if (url.includes('zoom.us')) platform = 'Zoom Web';
-      else if (url.includes('teams.microsoft.com')) platform = 'Microsoft Teams';
-      else if (url.includes('youtube.com')) platform = 'YouTube';
+      const tab = tabs[0];
+      const url = tab?.url || '';
+      const title = tab?.title || '';
+      const platform = detectPlatform(url);
       $('platformBadge').textContent = `Đã phát hiện: ${platform}`;
-      if (!$('callTitle').value) $('callTitle').value = `${platform} — ${title.slice(0, 40) || new Date().toLocaleDateString('vi-VN')}`;
+      if (!$('callTitle').value) {
+        $('callTitle').value = `${platform} — ${title.slice(0, 42) || new Date().toLocaleDateString('vi-VN')}`;
+      }
+      chrome.runtime.sendMessage({ type: 'S2T_GET_LIVE_STATE' }, (res) => {
+        if (res?.liveSession && res.liveSession.tabId === tab?.id) {
+          setRecUi(true, res.liveSession.startedAt);
+        }
+      });
     });
   }
 
-  $('toggleBtn').addEventListener('click', () => {
-    if (recorder && recorder.state === 'recording') {
-      clearInterval(interval);
-      clearInterval(chunkInterval);
-      try { if (chunkRecorder && chunkRecorder.state === 'recording') chunkRecorder.stop(); } catch {}
-      recorder.stop();
-      $('toggleBtn').textContent = 'Bắt đầu thu âm tab cuộc gọi';
-      $('toggleBtn').classList.remove('stop');
-      $('status').textContent = 'Đang lưu bản ghi cuộc gọi vào database S2T & chép lời...';
+  function startOrStopTabLive(closeAfterStart = false) {
+    if (isRecording) {
+      $('status').textContent = 'Đang dừng thu âm & lưu bản ghi vào database S2T...';
+      chrome.runtime.sendMessage({ type: 'S2T_STOP_TAB_LIVE', saveToDb: true }, (res) => {
+        setRecUi(false);
+        const base = $('apiBase').value.replace(/\/$/, '');
+        if (res?.savedId) {
+          $('status').innerHTML = `Đã lưu vào database S2T (#${res.savedId})! <a href="${base}/audio/${res.savedId}" target="_blank">Mở trong S2T ↗</a>`;
+        } else {
+          $('status').textContent = 'Đã dừng thu âm tab.';
+        }
+      });
       return;
     }
 
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tabId = tabs[0]?.id;
-      const base = $('apiBase').value.replace(/\/$/, '');
+      const tab = tabs[0];
+      if (!tab?.id) {
+        $('status').textContent = 'Không tìm thấy tab đang mở.';
+        return;
+      }
+      const server = $('apiBase').value.replace(/\/$/, '');
+      try { chrome.storage?.local?.set({ s2tServer: server }); } catch {}
+      $('status').textContent = 'Đang kết nối âm thanh tab (không cần mic) & mở cửa sổ nổi S2T...';
 
-      // Immediately open floating realtime transcript window on the active tab!
-      openTranscriptWindowOnTab(tabId, false);
-
-      chrome.tabCapture.capture({ audio: true, video: false }, (stream) => {
-        if (!stream) {
-          $('status').textContent = 'Không thể thu âm tab này (hãy mở tab Google Meet / Discord / YouTube đang phát tiếng).';
-          return;
-        }
-        activeStream = stream;
-        // Keep tab audio audible to the user while capturing!
-        try {
-          audioCtx = new AudioContext();
-          const src = audioCtx.createMediaStreamSource(stream);
-          src.connect(audioCtx.destination);
-        } catch {}
-
-        chunks = [];
-        liveTranscriptLines = [];
-        seconds = 0;
-        $('timer').textContent = '00:00';
-        recorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-        recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          activeStream = null;
-          try { await audioCtx?.close(); } catch {}
-          audioCtx = null;
-
-          const blob = new Blob(chunks, { type: 'audio/webm' });
-          const fd = new FormData();
-          fd.append('title', $('callTitle').value.trim() || `Cuộc gọi S2T ${new Date().toLocaleTimeString('vi-VN')}`);
-          fd.append('topic_id', '2');
-          fd.append('recorded_at', new Date().toISOString().slice(0, 10));
-          fd.append('source_info', $('platformBadge').textContent);
-          fd.append('consent_confirmed', '1');
-          fd.append('audio', new File([blob], `s2t_call_${Date.now()}.webm`, { type: 'audio/webm' }));
-          try {
-            const res = await fetch(`${base}/api.php?action=upload`, { method: 'POST', headers: { 'X-User-Role': 'editor' }, body: fd });
-            const json = await res.json();
-            if (json.ok && json.data) {
-              $('status').innerHTML = `Đã lưu vào database S2T (#${json.data.id})! <a href="${base}/audio/${json.data.id}" target="_blank">Mở trong S2T ↗</a>`;
-            } else if (liveTranscriptLines.length > 0) {
-              const fb = await fetch(`${base}/api.php?action=save_live_transcript`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-User-Role': 'editor' },
-                body: JSON.stringify({
-                  title: $('callTitle').value.trim() || 'Cuộc gọi S2T',
-                  transcript: liveTranscriptLines.map((l) => l.text).join(' '),
-                  segments: liveTranscriptLines,
-                  source_info: $('platformBadge').textContent,
-                }),
-              });
-              const fbj = await fb.json();
-              if (fbj.ok && fbj.data) {
-                $('status').innerHTML = `Đã lưu lời chép vào database S2T (#${fbj.data.id})! <a href="${base}/audio/${fbj.data.id}" target="_blank">Mở trong S2T ↗</a>`;
-              } else {
-                $('status').textContent = 'Lỗi lưu bản ghi: ' + (json.error || res.status);
-              }
-            } else {
-              $('status').textContent = 'Lỗi lưu bản ghi: ' + (json.error || res.status);
-            }
-          } catch (err) {
-            $('status').textContent = 'Không kết nối được máy chủ S2T: ' + err.message;
+      chrome.runtime.sendMessage(
+        {
+          type: 'S2T_START_TAB_LIVE',
+          tabId: tab.id,
+          server,
+          lang: 'vi',
+          title: $('callTitle').value.trim() || tab.title || 'Tab Live S2T',
+          platform: detectPlatform(tab.url || ''),
+        },
+        (res) => {
+          if (chrome.runtime.lastError || !res?.ok) {
+            $('status').textContent = 'Lỗi thu âm tab: ' + (res?.error || chrome.runtime.lastError?.message || 'Hãy mở tab YouTube/Meet/Discord đang phát tiếng.');
+            return;
           }
-        };
-
-        recorder.start(1000);
-        startChunkTranscriber(stream, tabId, base);
-        interval = setInterval(() => { seconds += 1; $('timer').textContent = fmt(seconds); }, 1000);
-        $('toggleBtn').textContent = 'Dừng & Lưu vào Database S2T';
-        $('toggleBtn').classList.add('stop');
-        $('status').textContent = 'Đang thu âm & chép lời realtime (đã mở cửa sổ nổi)...';
-      });
-    });
-  });
-
-  $('openTranscriptBtn')?.addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      openTranscriptWindowOnTab(tabs[0]?.id, true, (ok, errMsg) => {
-        if (ok) {
-          $('status').textContent = 'Đã mở cửa sổ Transcript Realtime trên trang hiện tại!';
-          setTimeout(() => window.close(), 350);
-        } else {
-          $('status').textContent = errMsg || 'Không thể mở cửa sổ Transcript Realtime.';
+          setRecUi(true, Date.now());
+          if (closeAfterStart) {
+            setTimeout(() => window.close(), 320);
+          }
         }
-      });
+      );
     });
-  });
+  }
+
+  $('toggleBtn').addEventListener('click', () => startOrStopTabLive(false));
+  $('openTranscriptBtn')?.addEventListener('click', () => startOrStopTabLive(true));
 })();

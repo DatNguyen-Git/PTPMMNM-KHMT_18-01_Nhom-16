@@ -1,5 +1,6 @@
 const MEDIA_REGEX = /(\.(m3u8|mpd|mp3|wav|m4a|ogg|flac|mp4|webm)(\?.*)?$|googlevideo\.com\/videoplayback|cdn\.discordapp\.com\/attachments\/.*\.(mp3|wav|ogg|m4a|mp4|webm))/i;
 const tabStreams = new Map();
+let liveSession = null;
 
 function pushStream(tabId, url) {
   if (tabId < 0 || !url || !MEDIA_REGEX.test(url)) return;
@@ -15,6 +16,92 @@ function pushStream(tabId, url) {
   }
 }
 
+async function ensureOffscreen() {
+  if (!chrome.offscreen) throw new Error("Trình duyệt không hỗ trợ chrome.offscreen.");
+  const existing = await chrome.offscreen.hasDocument();
+  if (!existing) {
+    await chrome.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["USER_MEDIA"],
+      justification: "S2T captures active tab audio for low-latency 16kHz realtime transcription and database archival.",
+    });
+  }
+}
+
+async function ensureContentScript(tabId) {
+  return new Promise((resolve) => {
+    chrome.tabs.sendMessage(tabId, { type: "S2T_PING" }, async (res) => {
+      if (!chrome.runtime.lastError && res?.ok) {
+        resolve(true);
+        return;
+      }
+      try {
+        await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+        setTimeout(() => resolve(true), 180);
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+async function startTabLive(tabId, opts = {}) {
+  const server = String(opts.server || "http://127.0.0.1:8000").replace(/\/$/, "");
+  const lang = String(opts.lang || "vi");
+  const title = String(opts.title || "Phiên S2T Realtime");
+  const platform = String(opts.platform || "Tab Audio");
+
+  await ensureContentScript(tabId);
+  chrome.tabs.sendMessage(tabId, {
+    type: "S2T_OPEN_TRANSCRIPT",
+    autoStart: false,
+    recording: true,
+    title,
+    lang,
+  }).catch(() => {});
+
+  const streamId = await new Promise((resolve, reject) => {
+    chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
+      if (chrome.runtime.lastError || !id) {
+        reject(new Error(chrome.runtime.lastError?.message || "Không lấy được tabCapture streamId"));
+      } else {
+        resolve(id);
+      }
+    });
+  });
+
+  await ensureOffscreen();
+  const resp = await chrome.runtime.sendMessage({
+    target: "offscreen",
+    type: "S2T_OFFSCREEN_START",
+    config: { streamId, tabId, server, lang, title, platform },
+  });
+  if (!resp?.ok) throw new Error(resp?.error || "Không khởi động được Offscreen capture");
+  liveSession = { tabId, server, title, startedAt: Date.now() };
+  chrome.action.setBadgeText({ tabId, text: "REC" }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId, color: "#E11D48" }).catch(() => {});
+  return { ok: true, tabId };
+}
+
+async function stopTabLive(saveToDb = true) {
+  const prevTab = liveSession?.tabId;
+  liveSession = null;
+  if (prevTab) {
+    chrome.action.setBadgeText({ tabId: prevTab, text: "" }).catch(() => {});
+  }
+  try {
+    const existing = chrome.offscreen ? await chrome.offscreen.hasDocument() : false;
+    if (!existing) return { ok: true, savedId: null };
+    return await chrome.runtime.sendMessage({
+      target: "offscreen",
+      type: "S2T_OFFSCREEN_STOP",
+      saveToDb,
+    });
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (details.tabId >= 0 && details.url) {
@@ -26,13 +113,47 @@ chrome.webRequest.onBeforeRequest.addListener(
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabStreams.delete(tabId);
+  if (liveSession && liveSession.tabId === tabId) {
+    stopTabLive(true);
+  }
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "S2T_GET_STREAMS") {
     const tid = sender.tab?.id ?? msg.tabId;
-    sendResponse({ streams: tabStreams.get(tid) || [] });
+    sendResponse({ streams: tabStreams.get(tid) || [], liveActive: Boolean(liveSession && liveSession.tabId === tid) });
     return true;
+  }
+  if (msg?.type === "S2T_GET_LIVE_STATE") {
+    sendResponse({ liveSession });
+    return true;
+  }
+  if (msg?.type === "S2T_START_TAB_LIVE") {
+    const tid = msg.tabId ?? sender.tab?.id;
+    startTabLive(tid, msg)
+      .then((r) => sendResponse(r))
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+  }
+  if (msg?.type === "S2T_STOP_TAB_LIVE") {
+    stopTabLive(msg.saveToDb !== false)
+      .then((r) => sendResponse(r))
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+  }
+  if (msg?.type === "S2T_OFFSCREEN_LINE" && msg.tabId) {
+    chrome.tabs.sendMessage(msg.tabId, { type: "S2T_APPEND_LINE", line: msg.line }).catch(() => {});
+    return false;
+  }
+  if (msg?.type === "S2T_OFFSCREEN_STATUS" && msg.tabId) {
+    chrome.tabs.sendMessage(msg.tabId, {
+      type: "S2T_LIVE_STATUS",
+      status: msg.status,
+      message: msg.message,
+      savedId: msg.savedId,
+      server: msg.server,
+    }).catch(() => {});
+    return false;
   }
   if (msg?.type === "S2T_SAVE_TRANSCRIPT") {
     const server = (msg.server || "http://127.0.0.1:8000").replace(/\/$/, "");

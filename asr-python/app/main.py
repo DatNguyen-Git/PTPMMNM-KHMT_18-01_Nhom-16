@@ -38,6 +38,16 @@ app = FastAPI(
 )
 
 _WHISPER_MODEL: Any = None
+_STREAM_WHISPER_MODEL: Any = None
+
+
+def _get_stream_whisper_model():
+    global _STREAM_WHISPER_MODEL
+    if _STREAM_WHISPER_MODEL is None:
+        from faster_whisper import WhisperModel
+        model_name = os.environ.get("ASR_STREAM_MODEL", "base").strip()
+        _STREAM_WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
+    return _STREAM_WHISPER_MODEL
 
 
 def _active_engine() -> str:
@@ -202,6 +212,84 @@ async def transcribe(
         tmp_path.unlink(missing_ok=True)
         if denoised_path != tmp_path:
             denoised_path.unlink(missing_ok=True)
+
+
+@app.post("/transcribe-stream")
+async def transcribe_stream(
+    file: UploadFile = File(...),
+    language: str = Form("vi"),
+) -> dict:
+    """Ultra-low-latency CPU streaming ASR (WhisperLiveKit-style: int8 base + beam_size=1 + Silero VAD + hallucination guard)."""
+    raw = await file.read()
+    if not raw or len(raw) < 400:
+        return {"status": "empty", "text": "", "segments": [], "latency_ms": 0}
+    t0 = time.perf_counter()
+    orig_name = file.filename or "chunk.wav"
+    suffix = Path(orig_name).suffix or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw)
+        tmp_path = Path(tmp.name)
+    try:
+        engine = _active_engine()
+        if orig_name.lower().startswith("demo_") or engine == "mock":
+            res = _mock_transcribe(orig_name, _wav_duration(tmp_path))
+            return {
+                "status": "done",
+                "text": res["text"],
+                "segments": res["segments"],
+                "model": res["model"],
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+        if engine == "groq":
+            res = transcribe_groq_whisper(tmp_path, language)
+            if res:
+                return {
+                    "status": "done",
+                    "text": res["text"],
+                    "segments": res["segments"],
+                    "model": res["model"],
+                    "latency_ms": int((time.perf_counter() - t0) * 1000),
+                }
+
+        def _run_fast_stream():
+            model = _get_stream_whisper_model()
+            req_lang = None if (not language or language.lower() in ("auto", "")) else language.split("-")[0].lower()
+            segs_it, info = model.transcribe(
+                str(tmp_path),
+                language=req_lang,
+                beam_size=1,
+                best_of=1,
+                temperature=0.0,
+                condition_on_previous_text=False,
+                vad_filter=True,
+                vad_parameters={"threshold": 0.45, "min_silence_duration_ms": 350, "speech_pad_ms": 180},
+                no_speech_threshold=0.65,
+            )
+            hallucinations = {
+                "thank you", "thank you.", "thanks for watching", "thanks for watching.",
+                "subtitles by", "amara.org", "cảm ơn các bạn đã theo dõi", "hãy subscribe",
+                "hãy đăng ký kênh", "you", "bye", ".", "...",
+            }
+            out_segs = []
+            for s in segs_it:
+                txt = _clean_sentence_text(getattr(s, "text", "") or "")
+                if not txt or txt.lower().strip(" .!?,") in hallucinations:
+                    continue
+                out_segs.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "text": txt})
+            full = " ".join(x["text"] for x in out_segs).strip()
+            det = getattr(info, "language", req_lang or "auto")
+            return full, out_segs, f"faster-whisper/{os.environ.get('ASR_STREAM_MODEL', 'base')}-stream ({det})"
+
+        text, segs, mdl = await asyncio.to_thread(_run_fast_stream)
+        return {
+            "status": "done",
+            "text": text,
+            "segments": segs,
+            "model": mdl,
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 @app.post("/analyze")

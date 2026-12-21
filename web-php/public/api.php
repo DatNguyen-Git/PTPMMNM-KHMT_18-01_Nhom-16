@@ -499,7 +499,8 @@ try {
                 jsonOut(['ok' => false, 'error' => 'Missing audio chunk'], 422);
             }
             $orig = basename((string)($file['name'] ?? 'chunk.webm'));
-            $asr = AsrClient::transcribe((string)$file['tmp_name'], $orig, 0);
+            $lang = trim((string)($_POST['language'] ?? 'vi')) ?: 'vi';
+            $asr = AsrClient::transcribeStream((string)$file['tmp_name'], $orig, $lang);
             if (!$asr['ok']) {
                 jsonOut(['ok' => false, 'error' => (string)($asr['error'] ?? 'ASR chunk failed')], 502);
             }
@@ -508,6 +509,7 @@ try {
                 'text' => (string)($asr['text'] ?? ''),
                 'segments' => (array)($asr['segments'] ?? []),
                 'model' => (string)($asr['model'] ?? ''),
+                'latency_ms' => (int)($asr['latency_ms'] ?? 0),
             ]);
 
         case 'save_live_transcript':
