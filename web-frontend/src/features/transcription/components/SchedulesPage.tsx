@@ -63,10 +63,14 @@ export function SchedulesPage() {
   const [remindBeforeMin, setRemindBeforeMin] = useState("15");
   const [googleUser, setGoogleUser] = useState<GoogleUser | null>(null);
   const [googleOauthReady, setGoogleOauthReady] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState(() => localStorage.getItem("s2t_google_client_id") || "");
   const [googleConnectOpen, setGoogleConnectOpen] = useState(false);
   const [quickEmail, setQuickEmail] = useState("");
   const [quickName, setQuickName] = useState("");
   const [sendingEmailId, setSendingEmailId] = useState<number | null>(null);
+  const [notifPerm, setNotifPerm] = useState<string>(() => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"));
+  const [activeReminder, setActiveReminder] = useState<{ id: number; title: string; platform: string; meeting_url?: string; when: string } | null>(null);
+  const notifiedIdsRef = useRef<Set<number>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
 
   // Built-in Live Tab Audio Capture (Google Meet / Discord / Zoom without needing extension!)
@@ -101,6 +105,7 @@ export function SchedulesPage() {
       const json = await res.json();
       if (json.ok) {
         setGoogleOauthReady(Boolean(json.oauth_configured));
+        if (json.client_id) setGoogleClientId(String(json.client_id));
         setGoogleUser(json.user || null);
         if (json.user?.email) {
           setNotifyEmail((prev) => prev || json.user.email);
@@ -108,6 +113,115 @@ export function SchedulesPage() {
       }
     } catch {}
   };
+
+  const playReminderChime = () => {
+    try {
+      const ctx = new AudioContext();
+      const nowT = ctx.currentTime;
+      [587.33, 880].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, nowT + idx * 0.16);
+        gain.gain.setValueAtTime(0.08, nowT + idx * 0.16);
+        gain.gain.exponentialRampToValueAtTime(0.001, nowT + idx * 0.16 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(nowT + idx * 0.16);
+        osc.stop(nowT + idx * 0.16 + 0.36);
+      });
+    } catch {}
+  };
+
+  const triggerScheduleReminder = (item: { id: number; title: string; platform: string; meeting_url?: string; when: string }) => {
+    setActiveReminder(item);
+    playReminderChime();
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        new Notification(`S2T Nhắc lịch họp: ${item.title}`, {
+          body: `${item.platform} · ${item.when}`,
+          icon: "/s2t-logo.png",
+        });
+      } catch {}
+    }
+  };
+
+  const requestBrowserNotifications = async () => {
+    if (typeof Notification === "undefined") {
+      showToast("Trình duyệt không hỗ trợ thông báo đẩy.");
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm === "granted") {
+      showToast("Đã bật thông báo nhắc lịch trên trình duyệt!");
+    } else {
+      showToast("Bạn đã từ chối quyền thông báo trình duyệt.");
+    }
+  };
+
+  const launchRealGoogleGisPopup = async (cid: string) => {
+    const cleanCid = cid.trim();
+    if (!cleanCid) return false;
+    localStorage.setItem("s2t_google_client_id", cleanCid);
+    setGoogleClientId(cleanCid);
+    if (!(window as any).google?.accounts?.oauth2) {
+      await new Promise<void>((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "https://accounts.google.com/gsi/client";
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error("Không tải được Google Identity Services"));
+        document.head.appendChild(s);
+      });
+    }
+    const client = (window as any).google.accounts.oauth2.initTokenClient({
+      client_id: cleanCid,
+      scope: "openid email profile https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.send",
+      callback: async (resp: any) => {
+        if (resp?.access_token) {
+          const r = await fetch("/api.php?action=google_connect_token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+            body: JSON.stringify({ access_token: resp.access_token }),
+          });
+          const j = await r.json();
+          if (j.ok && j.user) {
+            setGoogleUser(j.user);
+            setNotifyEmail(j.user.email);
+            setGoogleConnectOpen(false);
+            showToast(`Đã đăng nhập Google thật (${j.user.email}) — tự động đồng bộ Calendar & gửi Gmail!`);
+          } else {
+            showToast(j.error || "Không xác thực được phiên Google.");
+          }
+        }
+      },
+    });
+    client.requestAccessToken({ prompt: "select_account consent" });
+    return true;
+  };
+
+  useEffect(() => {
+    // Live reminder engine: checks every second if any upcoming schedule enters remind_before_min window
+    for (const it of items) {
+      if (it.status === "completed" || notifiedIdsRef.current.has(it.id)) continue;
+      const diff = new Date(it.scheduled_at).getTime() - now;
+      if (isNaN(diff)) continue;
+      const remMs = Math.max(1, Number(it.remind_before_min || 15)) * 60000;
+      if (diff <= remMs && diff >= -10 * 60000) {
+        notifiedIdsRef.current.add(it.id);
+        const label = diff <= 0 ? "Đã đến giờ họp!" : `Còn ${Math.max(1, Math.ceil(diff / 60000))} phút nữa`;
+        triggerScheduleReminder({ id: it.id, title: it.title, platform: it.platform, meeting_url: it.meeting_url, when: label });
+        if (it.notify_email && !it.email_sent && googleUser?.has_oauth_token) {
+          fetch(`/api.php?action=schedule_send_email&id=${it.id}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-User-Role": "editor" },
+            body: JSON.stringify({}),
+          }).then(() => loadSchedules()).catch(() => {});
+        }
+      }
+    }
+  }, [now, items, googleUser]);
 
   useEffect(() => {
     loadSchedules();
@@ -131,6 +245,14 @@ export function SchedulesPage() {
       if (json.ok && json.url) {
         window.location.href = json.url;
         return;
+      }
+    }
+    if (googleClientId.trim()) {
+      try {
+        await launchRealGoogleGisPopup(googleClientId.trim());
+        return;
+      } catch (err: any) {
+        showToast(err?.message || "Không mở được popup Google Sign-In.");
       }
     }
     setGoogleConnectOpen(true);
@@ -384,17 +506,60 @@ export function SchedulesPage() {
           </div>
         </div>
 
+        {/* Active Schedule Reminder Alert Banner */}
+        {activeReminder && (
+          <div
+            data-testid="s2t-active-reminder-banner"
+            className="rounded-2xl border border-cyan-400/70 bg-gradient-to-r from-cyan-500/20 via-blue-600/20 to-violet-600/20 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xl"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Bell className="h-5 w-5 text-cyan-400 animate-bounce shrink-0" />
+              <div className="min-w-0">
+                <div className="font-extrabold text-sm text-foreground">
+                  Nhắc lịch họp S2T: {activeReminder.title} ({activeReminder.when})
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Nền tảng: {activeReminder.platform} · Sẵn sàng thu âm &amp; chép lời realtime!
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {activeReminder.meeting_url && (
+                <a
+                  href={activeReminder.meeting_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="s2t-btn-primary inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Mở phòng họp
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveReminder(null)}
+                className="px-3 py-1.5 rounded-xl border border-border text-xs font-semibold cursor-pointer"
+              >
+                Đã xem
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Google Login & Email Reminder Bar */}
         <section data-testid="s2t-google-card" className="s2t-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 border border-cyan-500/30">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-white/95 flex items-center justify-center shadow-sm shrink-0">
-              <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-              </svg>
-            </div>
+            {googleUser?.picture ? (
+              <img src={googleUser.picture} alt={googleUser.name} className="h-10 w-10 rounded-xl border border-cyan-400/40 object-cover shrink-0" />
+            ) : (
+              <div className="h-10 w-10 rounded-xl bg-white/95 flex items-center justify-center shadow-sm shrink-0">
+                <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                </svg>
+              </div>
+            )}
             <div className="min-w-0">
               {googleUser ? (
                 <>
@@ -415,7 +580,24 @@ export function SchedulesPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {notifPerm !== "granted" && (
+              <button
+                type="button"
+                onClick={requestBrowserNotifications}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cyan-500/35 text-xs font-semibold hover:bg-accent cursor-pointer"
+              >
+                <Bell className="h-3.5 w-3.5 text-cyan-400" /> Bật thông báo
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="s2t-test-notify-btn"
+              onClick={() => triggerScheduleReminder({ id: 0, title: items[0]?.title || "Cuộc họp kiểm thử S2T", platform: items[0]?.platform || "Google Meet", meeting_url: items[0]?.meeting_url, when: "Kiểm thử thông báo ngay" })}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-violet-500/35 text-xs font-semibold hover:bg-violet-500/10 cursor-pointer"
+            >
+              <Bell className="h-3.5 w-3.5 text-violet-400" /> Test thông báo
+            </button>
             {googleUser ? (
               <button
                 type="button"
@@ -440,40 +622,57 @@ export function SchedulesPage() {
 
         {googleConnectOpen && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setGoogleConnectOpen(false)}>
-            <form onSubmit={handleQuickGoogleConnect} className="w-full max-w-md rounded-2xl bg-card border border-cyan-500/40 p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
-              <h2 className="text-base font-bold flex items-center gap-2"><Mail className="h-4 w-4 text-cyan-400" /> Kết nối tài khoản Google / Gmail</h2>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Nhập địa chỉ Gmail của bạn để tự động điền email nhận nhắc lịch, tạo sự kiện <strong>Google Calendar</strong> và gửi thư nhắc. *(Để bật OAuth 2.0 tự động 1-chạm, điền thêm <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> vào <code>.env</code>).*
-              </p>
-              <div className="space-y-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Địa chỉ Gmail *</label>
-                  <input
-                    type="email"
-                    required
-                    data-testid="s2t-google-email-input"
-                    value={quickEmail}
-                    onChange={(e) => setQuickEmail(e.target.value)}
-                    placeholder="tenban@gmail.com"
-                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-muted-foreground mb-1">Tên hiển thị</label>
-                  <input
-                    type="text"
-                    value={quickName}
-                    onChange={(e) => setQuickName(e.target.value)}
-                    placeholder="VD: Nguyễn Văn A"
-                    className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
-                  />
-                </div>
+            <div className="w-full max-w-md rounded-2xl bg-card border border-cyan-500/40 p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+              <h2 className="text-base font-bold flex items-center gap-2"><Mail className="h-4 w-4 text-cyan-400" /> Đăng nhập Google (Chọn tài khoản Gmail thật)</h2>
+
+              {/* Option 1: Real Official Google Account Picker Popup (GIS OAuth 2.0) */}
+              <div className="p-3.5 rounded-xl border border-cyan-500/30 bg-background/60 space-y-2.5">
+                <div className="text-xs font-bold text-cyan-400">Cách 1: Mở cửa sổ chọn tài khoản Google thật (Calendar + Gmail tự động)</div>
+                <input
+                  type="text"
+                  value={googleClientId}
+                  onChange={(e) => setGoogleClientId(e.target.value)}
+                  placeholder="Dán Google OAuth Client ID (xxx.apps.googleusercontent.com)"
+                  className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={!googleClientId.trim()}
+                  onClick={() => launchRealGoogleGisPopup(googleClientId)}
+                  className="s2t-btn-primary w-full py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Mở cửa sổ Đăng nhập Google thật (accounts.google.com)
+                </button>
+                <p className="text-[11px] text-muted-foreground">
+                  Tạo miễn phí tại <code>console.cloud.google.com/apis/credentials</code> (Authorized JS origin: <code>http://127.0.0.1:8000</code>).
+                </p>
               </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setGoogleConnectOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-border cursor-pointer">Đóng</button>
-                <button type="submit" data-testid="s2t-google-connect-submit" className="s2t-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Xác nhận kết nối Google</button>
-              </div>
-            </form>
+
+              {/* Option 2: Instant Gmail binding without Client ID */}
+              <form onSubmit={handleQuickGoogleConnect} className="space-y-2.5 pt-2 border-t border-border">
+                <div className="text-xs font-bold text-muted-foreground">Cách 2: Liên kết nhanh bằng Gmail (không cần Client ID)</div>
+                <input
+                  type="email"
+                  required
+                  data-testid="s2t-google-email-input"
+                  value={quickEmail}
+                  onChange={(e) => setQuickEmail(e.target.value)}
+                  placeholder="tenban@gmail.com"
+                  className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                />
+                <input
+                  type="text"
+                  value={quickName}
+                  onChange={(e) => setQuickName(e.target.value)}
+                  placeholder="Tên hiển thị (VD: Nguyễn Văn A)"
+                  className="w-full px-3 py-2 rounded-xl border border-cyan-500/30 bg-background text-sm"
+                />
+                <div className="flex justify-end gap-2 pt-1">
+                  <button type="button" onClick={() => setGoogleConnectOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-border cursor-pointer">Đóng</button>
+                  <button type="submit" data-testid="s2t-google-connect-submit" className="px-4 py-2 rounded-xl text-xs font-bold s2t-pill cursor-pointer">Liên kết Gmail ngay</button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 

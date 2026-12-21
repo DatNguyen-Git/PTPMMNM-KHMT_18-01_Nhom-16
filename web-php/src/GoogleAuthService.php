@@ -196,10 +196,16 @@ final class GoogleAuthService
 
     public static function buildGoogleCalendarTemplateUrl(array $schedule): string
     {
-        $startTs = strtotime((string)($schedule['scheduled_at'] ?? '')) ?: time();
+        $tz = new \DateTimeZone(Config::get('APP_TIMEZONE', 'Asia/Ho_Chi_Minh'));
+        try {
+            $dtStart = new \DateTimeImmutable((string)($schedule['scheduled_at'] ?? 'now'), $tz);
+        } catch (\Throwable) {
+            $dtStart = new \DateTimeImmutable('now', $tz);
+        }
         $dur = max(5, (int)($schedule['duration_min'] ?? 30));
-        $endTs = $startTs + $dur * 60;
-        $dates = gmdate('Ymd\THis\Z', $startTs) . '/' . gmdate('Ymd\THis\Z', $endTs);
+        $dtEnd = $dtStart->modify("+{$dur} minutes");
+        $utc = new \DateTimeZone('UTC');
+        $dates = $dtStart->setTimezone($utc)->format('Ymd\THis\Z') . '/' . $dtEnd->setTimezone($utc)->format('Ymd\THis\Z');
         $details = trim(
             "Nền tảng: " . ($schedule['platform'] ?? 'Google Meet') . "\n"
             . (!empty($schedule['meeting_url']) ? "Link phòng họp: " . $schedule['meeting_url'] . "\n" : '')
@@ -227,8 +233,14 @@ final class GoogleAuthService
         $message = 'Đã tạo lịch hẹn & liên kết Google Calendar.';
 
         if ($accessToken !== '') {
-            $startTs = strtotime((string)($schedule['scheduled_at'] ?? '')) ?: time();
-            $endTs = $startTs + max(5, (int)($schedule['duration_min'] ?? 30)) * 60;
+            $tzName = Config::get('APP_TIMEZONE', 'Asia/Ho_Chi_Minh');
+            $tz = new \DateTimeZone($tzName);
+            try {
+                $dtStart = new \DateTimeImmutable((string)($schedule['scheduled_at'] ?? 'now'), $tz);
+            } catch (\Throwable) {
+                $dtStart = new \DateTimeImmutable('now', $tz);
+            }
+            $dtEnd = $dtStart->modify('+' . max(5, (int)($schedule['duration_min'] ?? 30)) . ' minutes');
             $payload = [
                 'summary' => (string)($schedule['title'] ?? 'Lịch họp S2T'),
                 'location' => (string)($schedule['meeting_url'] ?: ($schedule['platform'] ?? 'Google Meet')),
@@ -238,8 +250,8 @@ final class GoogleAuthService
                     . (!empty($schedule['notes']) ? "Ghi chú: " . $schedule['notes'] . "\n" : '')
                     . "Nhắc lịch tự động từ S2T."
                 ),
-                'start' => ['dateTime' => date('c', $startTs)],
-                'end' => ['dateTime' => date('c', $endTs)],
+                'start' => ['dateTime' => $dtStart->format(\DateTimeInterface::RFC3339), 'timeZone' => $tzName],
+                'end' => ['dateTime' => $dtEnd->format(\DateTimeInterface::RFC3339), 'timeZone' => $tzName],
                 'reminders' => [
                     'useDefault' => false,
                     'overrides' => [
@@ -292,8 +304,17 @@ final class GoogleAuthService
 
     public static function buildIcsContent(array $schedule): string
     {
-        $startTs = strtotime((string)($schedule['scheduled_at'] ?? '')) ?: time();
-        $endTs = $startTs + max(5, (int)($schedule['duration_min'] ?? 30)) * 60;
+        $tz = new \DateTimeZone(Config::get('APP_TIMEZONE', 'Asia/Ho_Chi_Minh'));
+        try {
+            $dtStart = new \DateTimeImmutable((string)($schedule['scheduled_at'] ?? 'now'), $tz);
+        } catch (\Throwable) {
+            $dtStart = new \DateTimeImmutable('now', $tz);
+        }
+        $dur = max(5, (int)($schedule['duration_min'] ?? 30));
+        $dtEnd = $dtStart->modify("+{$dur} minutes");
+        $utc = new \DateTimeZone('UTC');
+        $startUtc = $dtStart->setTimezone($utc)->format('Ymd\THis\Z');
+        $endUtc = $dtEnd->setTimezone($utc)->format('Ymd\THis\Z');
         $remindMin = max(1, (int)($schedule['remind_before_min'] ?? 15));
         $uid = 's2t-schedule-' . ($schedule['id'] ?? time()) . '@s2t.local';
         $title = str_replace(["\r", "\n"], ' ', (string)($schedule['title'] ?? 'Lịch họp S2T'));
@@ -310,8 +331,8 @@ final class GoogleAuthService
             'BEGIN:VEVENT',
             'UID:' . $uid,
             'DTSTAMP:' . gmdate('Ymd\THis\Z'),
-            'DTSTART:' . gmdate('Ymd\THis\Z', $startTs),
-            'DTEND:' . gmdate('Ymd\THis\Z', $endTs),
+            'DTSTART:' . $startUtc,
+            'DTEND:' . $endUtc,
             'SUMMARY:' . $title,
             'DESCRIPTION:' . $desc,
             'LOCATION:' . str_replace(["\r", "\n"], ' ', (string)($schedule['meeting_url'] ?: ($schedule['platform'] ?? 'Google Meet'))),
