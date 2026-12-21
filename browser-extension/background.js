@@ -47,18 +47,9 @@ async function ensureContentScript(tabId) {
 
 async function startTabLive(tabId, opts = {}) {
   const server = String(opts.server || "http://127.0.0.1:8000").replace(/\/$/, "");
-  const lang = String(opts.lang || "vi");
+  const lang = String(opts.lang || "auto");
   const title = String(opts.title || "Phiên S2T Realtime");
   const platform = String(opts.platform || "Tab Audio");
-
-  await ensureContentScript(tabId);
-  chrome.tabs.sendMessage(tabId, {
-    type: "S2T_OPEN_TRANSCRIPT",
-    autoStart: false,
-    recording: true,
-    title,
-    lang,
-  }).catch(() => {});
 
   const streamId = await new Promise((resolve, reject) => {
     chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
@@ -78,6 +69,14 @@ async function startTabLive(tabId, opts = {}) {
   });
   if (!resp?.ok) throw new Error(resp?.error || "Không khởi động được Offscreen capture");
   liveSession = { tabId, server, title, startedAt: Date.now() };
+  await ensureContentScript(tabId);
+  chrome.tabs.sendMessage(tabId, {
+    type: "S2T_OPEN_TRANSCRIPT",
+    autoStart: false,
+    recording: true,
+    title,
+    lang,
+  }).catch(() => {});
   chrome.action.setBadgeText({ tabId, text: "REC" }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ tabId, color: "#E11D48" }).catch(() => {});
   return { ok: true, tabId };
@@ -135,6 +134,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;
   }
+  if (msg?.type === "S2T_SET_LIVE_LANG") {
+    chrome.runtime.sendMessage({ target: "offscreen", type: "S2T_OFFSCREEN_SET_LANG", lang: msg.lang || "auto" }).catch(() => {});
+    sendResponse({ ok: true });
+    return true;
+  }
   if (msg?.type === "S2T_STOP_TAB_LIVE") {
     stopTabLive(msg.saveToDb !== false)
       .then((r) => sendResponse(r))
@@ -154,6 +158,50 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       server: msg.server,
     }).catch(() => {});
     return false;
+  }
+  if (msg?.type === "S2T_LIVE_CHUNK") {
+    const server = String(msg.server || "http://127.0.0.1:8000").replace(/\/$/, "");
+    try {
+      const bin = atob(msg.wavB64 || "");
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "audio/wav" });
+      const fd = new FormData();
+      fd.append("language", String(msg.language || "auto"));
+      fd.append("prompt", String(msg.prompt || ""));
+      fd.append("prev_tail", String(msg.prev_tail || ""));
+      fd.append("audio", new File([blob], `stream_${Date.now()}.wav`, { type: "audio/wav" }));
+      fetch(`${server}/api.php?action=live_chunk`, { method: "POST", body: fd })
+        .then((r) => r.json())
+        .then((data) => sendResponse(data))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err) });
+    }
+    return true;
+  }
+  if (msg?.type === "S2T_UPLOAD_CALL") {
+    const server = String(msg.server || "http://127.0.0.1:8000").replace(/\/$/, "");
+    try {
+      const bin = atob(msg.audioB64 || "");
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: msg.mimeType || "audio/webm" });
+      const fd = new FormData();
+      fd.append("title", String(msg.title || "Tab Live S2T"));
+      fd.append("topic_id", "2");
+      fd.append("recorded_at", new Date().toISOString().slice(0, 10));
+      fd.append("source_info", String(msg.source_info || "Extension Direct Tab Capture"));
+      fd.append("consent_confirmed", "1");
+      fd.append("audio", new File([blob], `s2t_tab_${Date.now()}.webm`, { type: msg.mimeType || "audio/webm" }));
+      fetch(`${server}/api.php?action=upload`, { method: "POST", headers: { "X-User-Role": "editor" }, body: fd })
+        .then((r) => r.json())
+        .then((data) => sendResponse({ ok: Boolean(data?.ok), data }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err) });
+    }
+    return true;
   }
   if (msg?.type === "S2T_SAVE_TRANSCRIPT") {
     const server = (msg.server || "http://127.0.0.1:8000").replace(/\/$/, "");

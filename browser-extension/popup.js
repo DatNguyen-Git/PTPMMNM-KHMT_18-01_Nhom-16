@@ -78,7 +78,7 @@
           type: 'S2T_START_TAB_LIVE',
           tabId: tab.id,
           server,
-          lang: 'vi',
+          lang: 'auto',
           title: $('callTitle').value.trim() || tab.title || 'Tab Live S2T',
           platform: detectPlatform(tab.url || ''),
         },

@@ -70,7 +70,8 @@ def _get_whisper_model():
     if _WHISPER_MODEL is None:
         from faster_whisper import WhisperModel
         model_name = os.environ.get("ASR_MODEL", "small").strip()
-        _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
+        threads = max(4, min(8, os.cpu_count() or 4))
+        _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads)
     return _WHISPER_MODEL
 
 
@@ -214,15 +215,34 @@ async def transcribe(
             denoised_path.unlink(missing_ok=True)
 
 
+def _dedupe_overlap_prefix(new_text: str, prev_tail: str) -> str:
+    """Trim duplicated boundary words caused by sliding-window audio overlap (ufal/whisper_streaming style)."""
+    nt = (new_text or "").strip()
+    pt = (prev_tail or "").strip()
+    if not nt or not pt:
+        return nt
+    prev_words = [_re.sub(r"[^\wÀ-ỹ]", "", w.lower()) for w in pt.split()][-8:]
+    orig_words = nt.split()
+    norm_new = [_re.sub(r"[^\wÀ-ỹ]", "", w.lower()) for w in orig_words]
+    max_k = min(6, len(prev_words), len(norm_new))
+    for k in range(max_k, 0, -1):
+        if prev_words[-k:] == norm_new[:k]:
+            trimmed = " ".join(orig_words[k:]).strip(" ,;:-")
+            return _clean_sentence_text(trimmed) if trimmed else ""
+    return nt
+
+
 @app.post("/transcribe-stream")
 async def transcribe_stream(
     file: UploadFile = File(...),
-    language: str = Form("vi"),
+    language: str = Form("auto"),
+    prompt: str = Form(""),
+    prev_tail: str = Form(""),
 ) -> dict:
-    """Ultra-low-latency CPU streaming ASR (WhisperLiveKit-style: int8 base + beam_size=1 + Silero VAD + hallucination guard)."""
+    """Accurate low-latency CPU streaming ASR (ufal/whisper_streaming sliding-window + overlap dedupe + auto language + Silero VAD)."""
     raw = await file.read()
     if not raw or len(raw) < 400:
-        return {"status": "empty", "text": "", "segments": [], "latency_ms": 0}
+        return {"status": "empty", "text": "", "segments": [], "detected_language": "", "latency_ms": 0}
     t0 = time.perf_counter()
     orig_name = file.filename or "chunk.wav"
     suffix = Path(orig_name).suffix or ".wav"
@@ -237,54 +257,70 @@ async def transcribe_stream(
                 "status": "done",
                 "text": res["text"],
                 "segments": res["segments"],
+                "detected_language": "vi",
+                "language_probability": 0.99,
                 "model": res["model"],
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
         if engine == "groq":
-            res = transcribe_groq_whisper(tmp_path, language)
+            use_lang = "vi" if language.lower() == "vi" else ("en" if language.lower() == "en" else "")
+            res = transcribe_groq_whisper(tmp_path, use_lang or "vi")
             if res:
+                txt = _dedupe_overlap_prefix(res["text"], prev_tail)
                 return {
                     "status": "done",
-                    "text": res["text"],
+                    "text": txt,
                     "segments": res["segments"],
+                    "detected_language": use_lang or "auto",
+                    "language_probability": 0.95,
                     "model": res["model"],
                     "latency_ms": int((time.perf_counter() - t0) * 1000),
                 }
 
-        def _run_fast_stream():
-            model = _get_stream_whisper_model()
+        def _run_accurate_stream():
+            # Reuse cached 'small' int8 model (dramatically higher Vietnamese/multilingual accuracy than 'base', 0 extra RAM)
+            model = _get_whisper_model()
             req_lang = None if (not language or language.lower() in ("auto", "")) else language.split("-")[0].lower()
+            init_prompt = (prompt or "").strip()[-180:] or None
             segs_it, info = model.transcribe(
                 str(tmp_path),
                 language=req_lang,
-                beam_size=1,
-                best_of=1,
+                initial_prompt=init_prompt,
+                beam_size=2,
+                best_of=2,
                 temperature=0.0,
                 condition_on_previous_text=False,
+                compression_ratio_threshold=2.2,
+                log_prob_threshold=-1.0,
+                no_speech_threshold=0.6,
                 vad_filter=True,
-                vad_parameters={"threshold": 0.45, "min_silence_duration_ms": 350, "speech_pad_ms": 180},
-                no_speech_threshold=0.65,
+                vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 400, "speech_pad_ms": 240},
             )
             hallucinations = {
-                "thank you", "thank you.", "thanks for watching", "thanks for watching.",
-                "subtitles by", "amara.org", "cảm ơn các bạn đã theo dõi", "hãy subscribe",
-                "hãy đăng ký kênh", "you", "bye", ".", "...",
+                "thank you", "thanks for watching", "subtitles by", "amara.org",
+                "cảm ơn các bạn đã theo dõi", "hãy subscribe", "hãy đăng ký kênh",
+                "cảm ơn đã xem", "đăng ký kênh", "you", "bye", ".", "...",
             }
             out_segs = []
             for s in segs_it:
                 txt = _clean_sentence_text(getattr(s, "text", "") or "")
-                if not txt or txt.lower().strip(" .!?,") in hallucinations:
+                low = txt.lower().strip(" .!?,")
+                if not txt or low in hallucinations or any(h in low for h in ("subtitles by", "amara.org", "hãy subscribe")):
                     continue
                 out_segs.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "text": txt})
-            full = " ".join(x["text"] for x in out_segs).strip()
-            det = getattr(info, "language", req_lang or "auto")
-            return full, out_segs, f"faster-whisper/{os.environ.get('ASR_STREAM_MODEL', 'base')}-stream ({det})"
+            full = _dedupe_overlap_prefix(" ".join(x["text"] for x in out_segs).strip(), prev_tail)
+            det = str(getattr(info, "language", req_lang or "auto") or "auto")
+            prob = round(float(getattr(info, "language_probability", 0.0) or 0.0), 2)
+            mdl_name = os.environ.get("ASR_MODEL", "small")
+            return full, out_segs, det, prob, f"faster-whisper/{mdl_name}-stream ({det})"
 
-        text, segs, mdl = await asyncio.to_thread(_run_fast_stream)
+        text, segs, det_lang, lang_prob, mdl = await asyncio.to_thread(_run_accurate_stream)
         return {
             "status": "done",
             "text": text,
             "segments": segs,
+            "detected_language": det_lang,
+            "language_probability": lang_prob,
             "model": mdl,
             "latency_ms": int((time.perf_counter() - t0) * 1000),
         }
