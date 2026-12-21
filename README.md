@@ -1,11 +1,18 @@
-# S2T — Hệ thống Kho ghi âm, Chép lời Tiếng Việt Realtime & Tra cứu AI
+<p align="center">
+  <img src="docs/assets/s2t-logo.png" alt="S2T Studio Logo" width="300" />
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![PHP](https://img.shields.io/badge/PHP-8.2%2B-777BB4.svg)](https://www.php.net/)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
-[![React](https://img.shields.io/badge/React-19-06B6D4.svg)](https://react.dev/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg)](docker-compose.yml)
+<h1 align="center">S2T — Hệ thống Kho ghi âm, Chép lời Tiếng Việt Realtime &amp; Tra cứu AI</h1>
+
+<p align="center">
+  <a href="https://github.com/DatNguyen-Git/PTPMMNM-KHMT_18-01_Nhom-16/releases/tag/v7.5.0"><img src="https://img.shields.io/badge/Release-v7.5.0-06B6D4.svg" alt="Release v7.5.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://www.php.net/"><img src="https://img.shields.io/badge/PHP-8.2%2B-777BB4.svg" alt="PHP 8.2+" /></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB.svg" alt="Python 3.11+" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-06B6D4.svg" alt="React 19" /></a>
+  <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-16-336791.svg" alt="PostgreSQL 16" /></a>
+  <a href="docker-compose.yml"><img src="https://img.shields.io/badge/Docker-Compose-2496ED.svg" alt="Docker Compose" /></a>
+</p>
 
 **S2T (Speech-to-Text Studio)** là hệ thống web mã nguồn mở do **Nhóm 16 — Lớp KHMT 18-01** thiết kế và phát triển cho môn **Phát triển phần mềm mã nguồn mở (Đề tài 10 — Kho ghi âm có chép lời và tra cứu)**. Hệ thống cho phép tải lên bản ghi âm/video hoặc link YouTube, tự động chép lời tiếng Việt & đa ngôn ngữ theo thời gian thực (`~120ms` trên CPU), lọc ồn giọng nói bằng mạng nơ-ron **DeepFilterNet3**, phân tách nhiều người nói, hiệu đính đồng bộ cùng sóng âm, tóm tắt & dịch thuật AI, đặt lịch họp kèm thông báo Google Calendar/Email, và nhúng ô tra cứu sang ứng dụng web độc lập (`embed-demo/`).
 
